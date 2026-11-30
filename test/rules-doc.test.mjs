@@ -46,3 +46,21 @@ test('declara delegation-state.json fuera de alcance y la ruta del script de cuo
   assert.match(texto, /nunca[^\n]*delegation-state\.json|delegation-state\.json[^\n]*nunca/i);
   assert.ok(texto.includes('~/.claude/hooks/agent-quota.mjs --json'));
 });
+
+test('el 50 % no concede nada: la línea exige nunca y permiso o instrucción', () => {
+  const lineas = texto.split(/\r?\n/).filter((l) => l.includes('50 %'));
+  assert.ok(lineas.length > 0, 'falta línea con 50 %');
+  for (const l of lineas) {
+    assert.match(l, /nunca/i, `sin "nunca": ${l}`);
+    assert.match(l, /permiso|instrucci|indicaci/i, `sin permiso/instrucción: ${l}`);
+    assert.doesNotMatch(l, /solo es posible si/i, `puerta de cuota inventada: ${l}`);
+  }
+});
+
+test('la línea de gpt-6.2-astra lista xhigh, max y ultra', () => {
+  const lineas = texto.split(/\r?\n/).filter((l) => l.includes('gpt-6.2-astra'));
+  assert.ok(lineas.length > 0);
+  for (const l of lineas) {
+    for (const v of ['xhigh', 'max', 'ultra']) assert.ok(l.includes(v), `falta ${v} en: ${l}`);
+  }
+});

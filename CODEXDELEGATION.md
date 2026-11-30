@@ -27,7 +27,7 @@ Umbrales (valores iniciales, sin medir), sobre la cuota efectiva:
 
 - Por encima del 30 %: nivel por defecto (Sonnet; Sol `medium`). Por debajo: un nivel menos y alcance reducido.
 - Permitido sin permiso: Sol `high`, Opus, Sonnet `high`. Haiku solo para tareas mecánicas.
-- Lo restringido solo es posible si el agente destino tiene más del 50 % de cuota efectiva; aun así exige permiso (ver Configuraciones restringidas).
+- Configuraciones restringidas: nunca las propongas ni recomiendes por tu cuenta, tampoco con cuota alta. Si la cuota efectiva del destino supera el 50 %, el script solo indica que son posibles; eso no concede nada. Su uso exige siempre indicación explícita de la persona usuaria o un permiso solicitado y concedido (ver Configuraciones restringidas).
 - Elige siempre el modelo y esfuerzo más baratos que basten para el rol.
 
 ## Enrutamiento
