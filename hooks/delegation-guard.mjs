@@ -24,20 +24,32 @@ const contextOut = (text) => ({
   }),
 });
 
+// Normaliza la ruta para que grafías distintas del mismo directorio den la misma clave.
+export function normalizeRepoPath(p) {
+  let x = String(p);
+  const m = /^[/]([a-zA-Z])([/].*)?$/.exec(x.split(String.fromCharCode(92)).join('/'));
+  if (process.platform === 'win32' && m) x = `${m[1]}:${m[2] ?? '/'}`;
+  x = path.resolve(x).split(path.sep).join('/');
+  if (process.platform === 'win32') x = x.toLowerCase();
+  return x;
+}
+
 export function findRepoKey(cwd) {
   if (typeof cwd !== 'string' || !cwd) return 'desconocido';
-  let dir = cwd;
+  let dir = normalizeRepoPath(cwd);
+  const fallback = dir;
   for (;;) {
     if (fs.existsSync(path.join(dir, '.git'))) return dir;
     const up = path.dirname(dir);
-    if (up === dir) return cwd;
-    dir = up;
+    if (up === dir) return fallback;
+    dir = normalizeRepoPath(up);
   }
 }
 
 export function handle(inputJson, deps = {}) {
   let parsed = null;
   let defaults = null;
+  let res = null;
   try {
     let input;
     try { input = JSON.parse(inputJson); } catch { return EMPTY; }
@@ -64,22 +76,33 @@ export function handle(inputJson, deps = {}) {
     const statePath = path.join(homeDir, '.claude', 'delegation-state.json');
     const repoKey = findRepoKey(input.cwd);
     defaults = defaultsFn({ homeDir });
-    const codexQuota = quotaFn({ homeDir, nowSec });
+    let codexQuota = null;
+    try { codexQuota = quotaFn({ homeDir, nowSec }); } catch { codexQuota = null; }
     const state = loadState(statePath);
-    const res = evaluate({
+    res = evaluate({
       parsed, codexQuota, state, sessionId: input.session_id, repoKey,
       toolUseId: input.tool_use_id, nowSec, defaults,
     });
 
+    // Nota: dos hooks simultáneos pueden pisarse los contadores (lectura-modificación-escritura
+    // sin bloqueo). Riesgo aceptado y documentado; no se añade bloqueo.
+    let saveFailed = false;
     if (res.decision !== 'deny' && JSON.stringify(res.nextState) !== JSON.stringify(state)) {
-      saveState(statePath, res.nextState);
+      try { saveState(statePath, res.nextState); } catch { saveFailed = true; }
     }
+    const note = ' (No se pudo guardar el estado de delegación; los contadores no se actualizaron.)';
     if (res.decision === 'deny' || res.decision === 'ask') {
-      return decisionOut(res.decision, res.reason);
+      return decisionOut(res.decision, saveFailed ? res.reason + note : res.reason);
     }
-    if (res.warnings && res.warnings.length) return contextOut(res.warnings.join(' '));
+    const warnings = [...(res.warnings || [])];
+    if (saveFailed) warnings.push(note.trim());
+    if (warnings.length) return contextOut(warnings.join(' '));
     return EMPTY;
   } catch {
+    // Si ya hay un ask/deny calculado, se conserva.
+    if (res && (res.decision === 'ask' || res.decision === 'deny')) {
+      return decisionOut(res.decision, res.reason);
+    }
     // Regla 8: fallo del hook.
     try {
       if (parsed && isRestricted(parsed.model, parsed.effort, defaults ?? { model: null, effort: null })) {

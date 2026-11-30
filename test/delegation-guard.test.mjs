@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handle } from '../hooks/delegation-guard.mjs';
+import { handle, findRepoKey } from '../hooks/delegation-guard.mjs';
 
 const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'delegation-guard.mjs');
 const COMPANION = 'C:/Users/Usuario/.claude/plugins/cache/openai-codex/codex/1.0.6/scripts/codex-companion.mjs';
@@ -126,18 +126,18 @@ test('presupuesto vigente: delegación larga allow vacía y delegationsUsed++', 
 test('rondas en el tope: deny', () => {
   const home = mkHome();
   const st = budgetState();
-  st.rounds[os.tmpdir()] = 3;
+  st.rounds[findRepoKey(os.tmpdir())] = 3;
   writeState(home, st);
   const o = hso(run(home, bash(`node "${COMPANION}" review`)));
   assert.equal(o.permissionDecision, 'deny');
   assert.match(o.permissionDecisionReason, /rondas/i);
   const saved = JSON.parse(fs.readFileSync(statePath(home), 'utf8'));
-  assert.equal(saved.rounds[os.tmpdir()], 3);
+  assert.equal(saved.rounds[findRepoKey(os.tmpdir())], 3);
 });
 
 test('handle: excepción con config restringida => ask (regla 8)', () => {
   const home = mkHome();
-  const deps = { homeDir: home, nowSec: now(), readCodexQuota: () => { throw new Error('boom'); } };
+  const deps = { homeDir: home, nowSec: now(), readCodexDefaults: () => { throw new Error('boom'); } };
   const { stdout } = handle(JSON.stringify(bash(`node "${COMPANION}" review --effort ultra`)), deps);
   const o = JSON.parse(stdout).hookSpecificOutput;
   assert.equal(o.permissionDecision, 'ask');
@@ -146,7 +146,7 @@ test('handle: excepción con config restringida => ask (regla 8)', () => {
 });
 
 test('handle: excepción con llamada normal => allow con aviso', () => {
-  const deps = { homeDir: mkHome(), nowSec: now(), readCodexQuota: () => { throw new Error('boom'); } };
+  const deps = { homeDir: mkHome(), nowSec: now(), readCodexDefaults: () => { throw new Error('boom'); } };
   const { stdout } = handle(JSON.stringify(bash(`node "${COMPANION}" review`)), deps);
   const o = JSON.parse(stdout).hookSpecificOutput;
   assert.equal(o.permissionDecision, undefined);
@@ -159,4 +159,48 @@ test('handle: allow con cuota fiable => salida vacía, nunca allow explícito', 
   const quota = { available: true, stale: false, sevenDay: { usedPct: 1 }, effectiveRemainingPct: 80 };
   const { stdout } = handle(JSON.stringify(bash(taskCmd())), { homeDir: home, nowSec: now(), readCodexQuota: () => quota });
   assert.equal(stdout, '');
+});
+
+function homeWithClaudeAsFile() {
+  const home = mkHome();
+  fs.writeFileSync(path.join(home, '.claude'), 'soy un archivo');
+  return home;
+}
+
+test('directorio de estado imposible (.claude es archivo): restringida conserva el texto específico', () => {
+  const o = hso(run(homeWithClaudeAsFile(), bash(`node "${COMPANION}" review --effort ultra`)));
+  assert.equal(o.permissionDecision, 'ask');
+  assert.match(o.permissionDecisionReason, /Configuración restringida detectada/);
+  assert.match(o.permissionDecisionReason, /no se pudo guardar/i);
+  assert.doesNotMatch(o.permissionDecisionReason, /freno de delegación falló/i);
+});
+
+test('directorio de estado imposible: delegación larga sin presupuesto sigue en ask', () => {
+  const o = hso(run(homeWithClaudeAsFile(), bash(taskCmd())));
+  assert.equal(o.permissionDecision, 'ask');
+  assert.match(o.permissionDecisionReason, /presupuesto/i);
+  assert.match(o.permissionDecisionReason, /no se pudo guardar/i);
+});
+
+test('readCodexQuota que lanza: se aplican las reglas y hay aviso', () => {
+  const deps = { homeDir: mkHome(), nowSec: now(), readCodexQuota: () => { throw new Error('boom'); } };
+  const ask = JSON.parse(handle(JSON.stringify(bash(taskCmd())), deps).stdout).hookSpecificOutput;
+  assert.equal(ask.permissionDecision, 'ask');
+  assert.match(ask.permissionDecisionReason, /presupuesto/i);
+  const home = mkHome();
+  writeState(home, budgetState());
+  const ok = JSON.parse(handle(JSON.stringify(bash(taskCmd())), { ...deps, homeDir: home }).stdout).hookSpecificOutput;
+  assert.equal(ok.permissionDecision, undefined);
+  assert.match(ok.additionalContext, /cuota/i);
+});
+
+test('findRepoKey: tres grafías del mismo directorio dan una clave', { skip: process.platform !== 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccd-repo-'));
+  const back = path.resolve(dir);
+  const fwd = back.split(path.sep).join('/');
+  const msys = `/${back[0].toLowerCase()}/${fwd.slice(3)}`;
+  const k = findRepoKey(back);
+  assert.equal(findRepoKey(fwd), k);
+  assert.equal(findRepoKey(msys), k);
+  assert.equal(findRepoKey(back.toUpperCase()), k);
 });
