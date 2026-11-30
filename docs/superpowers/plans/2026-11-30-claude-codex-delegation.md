@@ -42,11 +42,10 @@ claude-codex-delegation/
 ├─ CODEXDELEGATION.md               reglas (Task 12)
 ├─ agent-quota.mjs                  CLI de cuota (Task 6)
 ├─ bin/install.mjs                  npx: install | budget | --dry-run | --uninstall (Tasks 11, 13)
-├─ hooks/quota-statusline.mjs       escribe el snapshot (Task 5)
 ├─ hooks/delegation-guard.mjs       hook PreToolUse (Task 10)
 ├─ lib/quota-core.mjs               normalización, caducidad, ritmo, recomendación (Task 3)
 ├─ lib/quota-codex.mjs              lector de registros de Codex (Task 4)
-├─ lib/quota-claude.mjs             lector del snapshot (Task 5)
+├─ lib/quota-claude.mjs             cuota de Claude aportada por el agente desde get_usage (Task 5)
 ├─ lib/state.mjs                    estado atómico (Task 7)
 ├─ lib/command-parse.mjs            parseo de comandos de Codex (Task 8)
 ├─ lib/guard-rules.mjs              reglas ordenadas del hook (Task 9)
@@ -131,24 +130,23 @@ Esta tarea toca `~/.claude/settings.json`; **no se ejecuta sin la aprobación ex
 - [ ] **Step 5: Comprobar contra datos reales**: `node -e "import('./lib/quota-codex.mjs').then(m=>console.log(JSON.stringify(m.readCodexQuota())))"`. Esperado: `fiveHour.usedPct` y `sevenDay.usedPct` coherentes con el último evento del registro (hoy 5 y 23).
 - [ ] **Step 6: Borrar el spike y commit** `feat: lector de cuota de Codex`.
 
-### Task 5: Snapshot de Claude y statusline
+### Task 5: Cuota de Claude aportada por el agente (enmienda tras M0)
+
+M0 mostró que la aplicación de escritorio no ejecuta el statusline, que la persona usuaria no usa terminal y que la herramienta `get_usage` de la aplicación (`mcp__ccd_session_mgmt__get_usage`) devuelve la cuota del plan de Claude (ventana de 5 h y semanal, con porcentaje usado y hora de reinicio). Un script o un hook no puede llamar a esa herramienta; la llama Claude y pasa los valores al script. Por eso se descarta el statusline y el snapshot (RF-15 y CA-16 de la especificación quedan sin efecto).
 
 **Files:**
-- Create: `lib/quota-claude.mjs`, `hooks/quota-statusline.mjs`
-- Test: `test/quota-claude.test.mjs`, `test/statusline.test.mjs`
+- Create: `lib/quota-claude.mjs`
+- Test: `test/quota-claude.test.mjs`
 
 **Interfaces:**
-- Consumes: `buildAgentQuota` (Task 3); nombres de campos confirmados en M0 (Task 2).
-- Produces:
-  - `writeSnapshot(path: string, rateLimits: object, nowSec: number) -> void` (escritura atómica: archivo temporal y renombrado)
-  - `readClaudeQuota(opts: {homeDir?: string, nowSec?: number, manualUsedPct?: number}) -> AgentQuota`
-  - Hook `quota-statusline.mjs`: lee JSON por stdin, escribe el snapshot si hay `rate_limits`, imprime una línea de estado; si existe `CCD_CHAIN_STATUSLINE` (comando previo), lo ejecuta con la misma entrada y antepone su salida.
+- Consumes: `buildAgentQuota` (Task 3).
+- Produces: `claudeQuotaFromReport(r: {fiveHourPct?: number, fiveHourResetsAt?: number, sevenDayPct?: number, sevenDayResetsAt?: number}, nowSec: number) -> AgentQuota` con `source: 'reported'`, `eventEpochSec: nowSec` (el dato se acaba de leer, antigüedad 0). Una ventana sin porcentaje o sin `resetsAt` numérico se ignora y el agente añade una nota; sin ninguna ventana válida, `available: false`. `resetsAt` se expresa en segundos Unix (Claude convierte el ISO de `get_usage`).
 
-- [ ] **Step 1: Escribir pruebas**: `writeSnapshot es atómico (no deja archivo temporal)`; `readClaudeQuota devuelve ambas ventanas con antigüedad`; `snapshot ausente → available false`; `manualUsedPct 40 → source 'manual', usedPct 40` (CA-22); `statusline sin rate_limits no escribe snapshot y no falla`; `statusline encadena la salida del comando anterior` (CA-16); `statusline termina en menos de 150 ms` con entrada de ejemplo (RNF-02).
+- [ ] **Step 1: Escribir pruebas**: `ambas ventanas válidas → usedPct 36 y 15 con ageSeconds 0` (valores reales de M0); `falta resetsAt → ventana ignorada y available según la otra`; `sin ninguna ventana → available false`; `porcentaje fuera de 0-100 → ventana ignorada`; `ventana con resetsAt pasado → expired y agente stale` (RF-02).
 - [ ] **Step 2: Ejecutar.** Esperado: FAIL.
-- [ ] **Step 3: Implementar** los tres elementos con las firmas anteriores; la línea de estado muestra `5h <n>% · 7d <n>%`.
+- [ ] **Step 3: Implementar `claudeQuotaFromReport`** con la firma anterior.
 - [ ] **Step 4: Ejecutar pruebas.** Esperado: PASS.
-- [ ] **Step 5: Commit** `feat: snapshot de cuota de Claude y statusline`.
+- [ ] **Step 5: Commit** `feat: cuota de Claude aportada por el agente`.
 
 ### Task 6: CLI `agent-quota.mjs`
 
@@ -157,13 +155,13 @@ Esta tarea toca `~/.claude/settings.json`; **no se ejecuta sin la aprobación ex
 - Test: `test/agent-quota-cli.test.mjs`
 
 **Interfaces:**
-- Consumes: `readCodexQuota` (Task 4), `readClaudeQuota` (Task 5), `recommend` (Task 3).
-- Produces: CLI `node agent-quota.mjs [--json] [--claude-used <n>] [--home <dir>]`. Con `--json` imprime el esquema de la sección 9.1 de la especificación; sin opciones, una tabla en español con porcentaje usado y restante, reinicio, antigüedad, ritmo y recomendación.
+- Consumes: `readCodexQuota` (Task 4), `claudeQuotaFromReport` (Task 5), `recommend` (Task 3).
+- Produces: CLI `node agent-quota.mjs [--json] [--claude-5h <pct> --claude-5h-resets <epochSec>] [--claude-7d <pct> --claude-7d-resets <epochSec>] [--home <dir>]`. Claude pasa a las opciones `--claude-*` lo que lee de `get_usage` (convirtiendo el ISO de reinicio a segundos Unix). Con `--json` imprime el esquema de la sección 9.1 de la especificación (`source: "reported"` para Claude); sin opciones `--claude-*`, Claude aparece como "sin dato". Sin `--json`, una tabla en español con porcentaje usado y restante, reinicio, antigüedad, ritmo y recomendación. El texto de ayuda (`--help`) explica que `get_usage` es la fuente de los valores de Claude.
 
-- [ ] **Step 1: Escribir pruebas** ejecutando el CLI con `--home` apuntando a datos de prueba: `--json produce JSON con agents.claude, agents.codex y recommendation`; `sin snapshot de Claude muestra 'sin dato' y no falla`; `--claude-used 40 incluye a Claude marcado manual`; `ninguna salida recomienda Astra o esfuerzo restringido` (CA-05).
+- [ ] **Step 1: Escribir pruebas** ejecutando el CLI con `--home` apuntando a datos de prueba: `--json produce JSON con agents.claude, agents.codex y recommendation`; `sin opciones --claude-* muestra 'sin dato' para Claude y no falla`; `--claude-5h 36 --claude-5h-resets <futuro> --claude-7d 15 --claude-7d-resets <futuro> incluye a Claude con source 'reported'`; `ninguna salida recomienda Astra o esfuerzo restringido` (CA-05).
 - [ ] **Step 2: Ejecutar.** Esperado: FAIL.
 - [ ] **Step 3: Implementar el CLI** como envoltorio fino; las cadenas de usuario en español.
-- [ ] **Step 4: Ejecutar pruebas y** `node agent-quota.mjs` **contra datos reales.** Esperado: tabla con Codex real y Claude "sin dato" hasta que exista snapshot.
+- [ ] **Step 4: Ejecutar pruebas y** `node agent-quota.mjs` **contra datos reales.** Esperado: tabla con Codex real y Claude "sin dato" cuando no se pasan las opciones `--claude-*`; con `--claude-5h 36 --claude-5h-resets <futuro> --claude-7d 15 --claude-7d-resets <futuro>`, Claude con `reported`.
 - [ ] **Step 5: Commit** `feat: CLI agent-quota`.
 
 ### Task 7: Estado atómico
@@ -236,7 +234,7 @@ Orden de reglas y respuestas según la sección 8.4 de la especificación (1 res
 - Consumes: `evaluate`, `protectsState` (Task 9), `readCodexQuota` (Task 4), `loadState`/`saveState` (Task 7), `readCodexDefaults` (Task 8). Formato de entrada y de salida del hook: el confirmado en M0.
 - Produces: hook ejecutable que lee JSON por stdin y escribe por stdout la decisión. Matchers previstos: `Bash`, `Write`, `Edit` (los dos últimos solo para `protectsState`; la especificación 8.4 preveía solo `Bash`: esta ampliación es necesaria para CA-12 y se comunica a la persona usuaria).
 
-- [ ] **Step 1: Escribir pruebas** que ejecutan el hook como proceso con entradas de ejemplo: `comando sin relación con Codex → allow y salida vacía en menos de 300 ms` (RNF-03); `rescue con --effort ultra → ask` (CA-08); `snapshot o estado ilegible → allow con aviso para una llamada normal` y `ask para una restringida` (CA-15); `Write sobre delegation-state.json → ask`.
+- [ ] **Step 1: Escribir pruebas** que ejecutan el hook como proceso con entradas de ejemplo: `comando sin relación con Codex → allow y salida vacía en menos de 300 ms` (RNF-03); `rescue con --effort ultra → ask` (CA-08); `estado o registros de Codex ilegibles → allow con aviso para una llamada normal` y `ask para una restringida` (CA-15); `una llamada de subagente (agent_id presente) se evalúa igual`; `un prompt que contiene el texto "--effort ultra" pero sin ese flag real → no es restringida`; `Write sobre delegation-state.json → ask`.
 - [ ] **Step 2: Ejecutar.** Esperado: FAIL.
 - [ ] **Step 3: Implementar el hook** como envoltorio con `try/catch` global: cualquier excepción produce la respuesta de la regla 8, salvo que el parser ya haya detectado una configuración restringida.
 - [ ] **Step 4: Ejecutar pruebas.** Esperado: PASS.
@@ -282,12 +280,12 @@ Orden de reglas y respuestas según la sección 8.4 de la especificación (1 res
 **Interfaces:**
 - Consumes: `grantBudget` (Task 11); nombres de ajustes confirmados en M0.
 - Produces:
-  - `planSettingsChange(settings: object, files: {statusline: string, guard: string}) -> {next: object, changes: string[]}` (puro, idempotente, fusiona con hooks y `statusLine` existentes; si había `statusLine`, lo guarda en `CCD_CHAIN_STATUSLINE`)
+  - `planSettingsChange(settings: object, files: {guard: string}) -> {next: object, changes: string[]}` (puro, idempotente; añade una entrada de hook `PreToolUse` con matcher `Bash|Write|Edit` junto a las existentes, como la de RTK, sin tocarlas; no toca `statusLine`)
   - `planClaudeMdChange(text: string) -> {next: string, changed: boolean}` (añade `@CODEXDELEGATION.md` una sola vez)
   - `removeInstalled(settings: object) -> object` (inversa de la primera)
   - CLI `npx ... [install] [--dry-run] [--uninstall] [--yes]` y subcomando `budget`; pide confirmación antes de escribir; copia de seguridad `*.bak-<fecha>`; avisa sin modificar si `config.toml` tiene esfuerzo restringido por defecto (RF-18).
 
-- [ ] **Step 1: Escribir pruebas**: `planSettingsChange dos veces produce el mismo resultado` (CA-17); `conserva hooks y statusLine existentes`; `settings vacío o con BOM se acepta`; `planClaudeMdChange no duplica la línea`; `removeInstalled devuelve el settings original` (CA-18); `--dry-run no escribe ningún archivo`; `con esfuerzo xhigh en config.toml avisa y no lo modifica` (CA-19). Las pruebas del CLI usan `--home` temporal.
+- [ ] **Step 1: Escribir pruebas**: `planSettingsChange dos veces produce el mismo resultado` (CA-17); `conserva el hook de RTK y cualquier statusLine existente`; `settings vacío o con BOM se acepta`; `planClaudeMdChange no duplica la línea`; `removeInstalled devuelve el settings original` (CA-18); `--dry-run no escribe ningún archivo`; `con esfuerzo xhigh en config.toml avisa y no lo modifica` (CA-19). Las pruebas del CLI usan `--home` temporal.
 - [ ] **Step 2: Ejecutar.** Esperado: FAIL.
 - [ ] **Step 3: Implementar** las funciones puras y el CLI; confirmación interactiva por defecto, sin confirmación solo con `--yes`; el CLI nunca toca el `~/.claude` real en las pruebas.
 - [ ] **Step 4: Ejecutar pruebas.** Esperado: PASS.
@@ -317,5 +315,5 @@ Orden de reglas y respuestas según la sección 8.4 de la especificación (1 res
 - [ ] **Step 1: Ejecutar `npm test`.** Esperado: todas las pruebas pasan.
 - [ ] **Step 2: Rellenar `docs/acceptance.md`** con una fila por CA-01 a CA-24: prueba automática que lo cubre o comprobación manual hecha y resultado. CA-16, CA-20 y CA-24 requieren sesión real y se marcan manuales.
 - [ ] **Step 3: Prueba de convivencia con RTK, Caveman y Context Mode** (R-06): una sesión nueva de Claude con el instalador aplicado, una delegación de solo lectura a Codex, y comprobar que cada hook actúa una sola vez.
-- [ ] **Step 4: Medir tiempos** del statusline y del hook (RNF-02, RNF-03) con `Measure-Command` y registrarlos.
+- [ ] **Step 4: Medir tiempos** del hook (RNF-03; el statusline se descartó tras M0) con `Measure-Command` y registrarlos.
 - [ ] **Step 5: Etiquetar** `v1.0.0` solo si la persona usuaria aprueba el resultado. Commit `docs: aceptación`.
