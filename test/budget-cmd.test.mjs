@@ -85,3 +85,22 @@ test('rechaza entradas no válidas sin crear ni reescribir el archivo de estado'
     }
   }
 });
+
+for (const nowSec of [NaN, undefined, Infinity]) {
+  test(`rechaza nowSec=${nowSec} sin modificar ni crear el estado`, (t) => {
+    const opts = options(t);
+    const absentPath = path.join(path.dirname(opts.statePath), 'ausente.json');
+    const original = Buffer.from(JSON.stringify({
+      ...emptyState(),
+      activeTasks: [{ id: 'a', repo: 'r', startedAt: 999, background: true }],
+      rounds: { a: 2 },
+    }) + '\n');
+    fs.writeFileSync(opts.statePath, original);
+
+    const error = { name: 'TypeError', message: 'nowSec debe ser un número finito' };
+    assert.throws(() => grantBudget({ ...opts, nowSec }), error);
+    assert.deepEqual(fs.readFileSync(opts.statePath), original);
+    assert.throws(() => grantBudget({ ...opts, statePath: absentPath, nowSec }), error);
+    assert.equal(fs.existsSync(absentPath), false);
+  });
+}
