@@ -84,7 +84,8 @@ const ROUTES = {
   claude: 'Claude', codex: 'Codex', table: 'según la tabla de tareas (ambos disponibles)',
   none: 'ninguna (ambos sin cuota suficiente o sin datos)',
 };
-const TIERS = { default: 'normal', reduced: 'reducido' };
+const RESTRICTED_NOTE = 'Esfuerzo restringido posible, pero solo con permiso: instrucción explícita del usuario o permiso concedido; el script no lo recomienda.';
+const TIERS ={ default: 'normal', reduced: 'reducido' };
 
 function windowLine(label, w) {
   if (!w) return `  ${label}: sin dato`;
@@ -117,6 +118,7 @@ export function run(argv, { nowSec = Math.floor(Date.now() / 1000), stdout = pro
   const rec = recommend({ claude, codex });
   const notes = [...rec.notes];
   if (given) notes.push(...describeIgnoredWindows(o.report));
+  if (rec.restrictedPossible) notes.push(RESTRICTED_NOTE);
 
   if (o.json) {
     stdout.write(JSON.stringify({
@@ -132,7 +134,7 @@ export function run(argv, { nowSec = Math.floor(Date.now() / 1000), stdout = pro
     ...textAgent('Codex', codex), '',
     `Recomendación: ${ROUTES[rec.route] ?? rec.route}`,
     `Nivel de modelo: ${TIERS[rec.modelTier] ?? rec.modelTier}`,
-    `Esfuerzo restringido posible: ${rec.restrictedPossible ? 'sí' : 'no'}`,
+    `Esfuerzo restringido posible: ${rec.restrictedPossible ? 'sí (solo con permiso: instrucción explícita del usuario o permiso concedido; el script no lo recomienda)' : 'no'}`,
   ];
   if (notes.length) out.push('Notas:', ...notes.map((n) => `  - ${n}`));
   stdout.write(out.join('\n') + '\n');

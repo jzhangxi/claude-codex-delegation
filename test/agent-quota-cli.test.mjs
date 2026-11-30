@@ -142,3 +142,15 @@ test('extremo a extremo con node agent-quota.mjs --json --home', () => {
     assert.ok(j.agents.claude && j.agents.codex && j.recommendation);
   } finally { t.done(); }
 });
+
+test('RF-04: lo restringido posible indica que exige permiso (texto y JSON)', () => {
+  const t = setup();
+  try {
+    const j = JSON.parse(exec(['--json'], t.home).out);
+    assert.equal(j.recommendation.restrictedPossible, true);
+    assert.ok(j.recommendation.notes.some((n) => /restringido/i.test(n) && /solo con permiso/.test(n)));
+    const h = exec([], t.home).out;
+    assert.match(h, /Esfuerzo restringido posible: sí \(solo con permiso/);
+    assert.match(h, /Notas:[\s\S]*solo con permiso/);
+  } finally { t.done(); }
+});
