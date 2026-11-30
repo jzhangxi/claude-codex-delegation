@@ -64,7 +64,7 @@ test('GUARDA: texto del prompt nunca se lee como opción', () => {
   const r2 = parseCodexCommand(`node "${C}" task --effort low "text --effort ultra"`);
   assert.equal(r2.effort, 'low');
   const r3 = parseCodexCommand(`node "${C}" task unquoted --effort ultra`);
-  assert.equal(r3.effort, null);
+  assert.equal(r3.effort, 'ultra'); // sin comillas: se inspecciona (ruling de fix round 1)
   const r4 = parseCodexCommand(`node "${C}" task "--effort ultra"`);
   assert.equal(r4.effort, null);
 });
@@ -133,4 +133,27 @@ test('readCodexDefaults sin archivo o sin claves -> nulls', () => {
   writeFileSync(join(home, '.codex', 'config.toml'), '[profiles.x]\nmodel = "m"\n');
   assert.deepEqual(readCodexDefaults({ homeDir: home }), { model: null, effort: null });
   assert.deepEqual(readCodexDefaults(), readCodexDefaults({}));
+});
+
+test('FIX1: flags sin comillas tras el prompt cuentan', () => {
+  assert.equal(parseCodexCommand(`node "${C}" task "p" --effort ultra`).effort, 'ultra');
+  assert.equal(parseCodexCommand(`node "${C}" task "p" --model gpt-6.2-astra`).model, 'gpt-6.2-astra');
+  assert.equal(parseCodexCommand(`node "${C}" task fix bug --effort ultra`).effort, 'ultra');
+  assert.equal(parseCodexCommand(`node "${C}" task "p" --write --background`).write, true);
+  assert.equal(parseCodexCommand(`node "${C}" task --effort low "text --effort ultra"`).effort, 'low');
+  assert.equal(parseCodexCommand(`node "${C}" task "--effort ultra"`).effort, null);
+});
+
+test('FIX2: opciones globales y -c/--config de codex-cli', () => {
+  assert.equal(parseCodexCommand('codex -m gpt-6.2-astra exec "p"').model, 'gpt-6.2-astra');
+  assert.equal(parseCodexCommand('codex exec -c model_reasoning_effort=ultra "p"').effort, 'ultra');
+  assert.equal(parseCodexCommand('codex exec -c model="gpt-6.2-astra" "p"').model, 'gpt-6.2-astra');
+  assert.equal(parseCodexCommand('codex exec --config model_reasoning_effort="xhigh" "p"').effort, 'xhigh');
+  assert.equal(parseCodexCommand('codex exec -c sandbox=read-only "p"').effort, null);
+  const r = parseCodexCommand('codex exec --profile x --effort max "p"');
+  assert.equal(r.subcommand, 'exec');
+  assert.equal(r.effort, 'max');
+  const r2 = parseCodexCommand('codex --profile x exec "p"');
+  assert.equal(r2.subcommand, 'exec');
+  assert.equal(parseCodexCommand('codex --profile x login'), null);
 });
