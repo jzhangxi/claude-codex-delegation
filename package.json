@@ -1,0 +1,21 @@
+{
+  "name": "claude-codex-delegation",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "bin": {
+    "claude-codex-delegation": "bin/install.mjs"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "files": [
+    "bin",
+    "hooks",
+    "lib",
+    "agent-quota.mjs",
+    "CODEXDELEGATION.md"
+  ]
+}
