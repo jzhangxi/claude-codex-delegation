@@ -157,3 +157,21 @@ test('FIX2: opciones globales y -c/--config de codex-cli', () => {
   assert.equal(r2.subcommand, 'exec');
   assert.equal(parseCodexCommand('codex --profile x login'), null);
 });
+
+test('FIX3: valores restringidos pegajosos con flags repetidos', () => {
+  const p = (s) => parseCodexCommand(`node "${C}" task ${s}`);
+  assert.equal(p('--effort ultra "p" --effort low').effort, 'ultra');
+  assert.equal(p('"p" --effort ultra --effort low').effort, 'ultra');
+  assert.equal(p('--effort ultra --effort').effort, 'ultra');
+  assert.equal(p('"p" --effort').effort, null);
+  assert.equal(p('--effort low "p" --effort xhigh').effort, 'xhigh');
+  assert.equal(p('--effort=max --effort=HIGH "p"').effort, 'max');
+  assert.equal(p('--model gpt-6.2-astra "p" -m gpt-6.2-sol').model, 'gpt-6.2-astra');
+  assert.equal(p('--model GPT-6.2-ASTRA --model=foo "p"').model, 'GPT-6.2-ASTRA');
+  assert.equal(p('--model gpt-6.2-astra --model').model, 'gpt-6.2-astra');
+  assert.equal(p('--model a --model b "p"').model, 'b');
+  assert.equal(parseCodexCommand('codex exec -c model=gpt-6.2-astra --model gpt-6.2-sol "p"').model, 'gpt-6.2-astra');
+  assert.equal(parseCodexCommand('codex exec --model gpt-6.2-sol -c model=gpt-6.2-astra "p"').model, 'gpt-6.2-astra');
+  assert.equal(parseCodexCommand('codex exec -c model_reasoning_effort=ultra --effort low "p"').effort, 'ultra');
+  assert.equal(parseCodexCommand('codex exec --effort ultra -c model_reasoning_effort=low "p"').effort, 'ultra');
+});
