@@ -9,3 +9,5 @@ Las instrucciones de `CODEXDELEGATION.md` reservan a la persona usuaria la conce
 - Si se mueve el home al migrar un perfil, `settings.json` puede conservar el comando del hook con la ruta anterior. La configuración requiere revisión manual tras el traslado.
 - Invocar el hook mediante un alias de ruta o una junction puede impedir que se ejecute como punto de entrada.
 - Un include de `CODEXDELEGATION.md` que ya existía antes de la instalación puede quedar apuntando a un archivo eliminado durante la desinstalación.
+- Una revisión corta en segundo plano puede hacer que delegaciones largas posteriores en el mismo repositorio pidan confirmación durante un máximo de 7200 s, incluso si la revisión ya terminó. El freno se mantiene y puede pedir una confirmación adicional.
+- El parser no reconoce espacios escapados con barra invertida en el `cd` inicial. Si hay un segundo `cd`, conserva el primer destino. Interpreta como separadores de comandos los que aparecen dentro de comentarios de Bash.

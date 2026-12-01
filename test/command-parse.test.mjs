@@ -71,6 +71,15 @@ test('I1: codex exec resume se clasifica como reanudación larga', () => {
   assert.equal(parsed.long, true);
 });
 
+test('codex exec trata el texto tras -- como prompt', () => {
+  const parsed = parseCodexCommand('codex exec -- "resume"');
+  assert.equal(parsed.subcommand, 'exec');
+  assert.equal(parsed.resume, false);
+  assert.equal(parsed.long, true);
+  assert.equal(parseCodexCommand('codex exec -- "--resume-last"').resume, false);
+  assert.equal(parseCodexCommand('codex exec -- --effort=ultra').effort, null);
+});
+
 test('I3: parseAllCodexCommands devuelve todos los comandos simples en orden', () => {
   const command = `node "${C}" status && node "${C}" result; codex exec "a && b" | node "${C}" review`;
   assert.equal(typeof parser.parseAllCodexCommands, 'function');

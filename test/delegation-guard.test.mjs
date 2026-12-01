@@ -184,6 +184,40 @@ test('I3: status y result seguidos de un lanzamiento no ocultan la confirmación
   }
 });
 
+test('I3: status protegido seguido de una reanudación al tope devuelve deny', () => {
+  const home = mkHome();
+  const st = budgetState();
+  st.rounds[findRepoKey(home)] = 3;
+  writeState(home, st);
+  const command = `${companionCmd('status')} < delegation-state.json && ${taskCmd('--resume-last')}`;
+  const result = run(home, bash(command, { cwd: home }));
+  assert.equal(result.status, 0);
+  const o = hso(result);
+  assert.equal(o.permissionDecision, 'deny');
+  assert.match(o.permissionDecisionReason, /delegation-state\.json.*Tope de rondas alcanzado/s);
+  assert.deepEqual(readState(home), st);
+});
+
+test('I3: status y dos lanzamientos permitidos consumen dos unidades sin salida', () => {
+  const home = mkHome();
+  writeState(home, budgetState());
+  const command = `${companionCmd('status')} && ${taskCmd()} && ${taskCmd()}`;
+  const result = handle(JSON.stringify(bash(command, { cwd: home })), reliableDeps(home));
+  assert.equal(result.stdout, '');
+  assert.equal(readState(home).budget.delegationsUsed, 2);
+});
+
+test('I3: dos lanzamientos sin presupuesto muestran el motivo una sola vez', () => {
+  const home = mkHome();
+  const input = (command) => JSON.stringify(bash(command, { cwd: home }));
+  const deps = reliableDeps(home);
+  const single = hso(handle(input(taskCmd()), deps));
+  const pair = hso(handle(input(`${taskCmd()} && ${taskCmd()}`), deps));
+  assert.equal(pair.permissionDecision, 'ask');
+  assert.match(single.permissionDecisionReason, /sin presupuesto vigente/i);
+  assert.equal(pair.permissionDecisionReason, single.permissionDecisionReason);
+});
+
 test('I3: una cadena acumula consumo en orden y combina motivos y avisos', () => {
   const home = mkHome();
   writeState(home, budgetState({ delegationsLimit: 1 }));
