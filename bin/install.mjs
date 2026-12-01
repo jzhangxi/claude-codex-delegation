@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { grantBudget } from '../lib/budget-cmd.mjs';
 import { isRestricted, readCodexDefaults } from '../lib/command-parse.mjs';
-import { canonicalHome, inspectHomeFile } from '../lib/home-path.mjs';
+import { canonicalHome, inspectHomeFile, pathIdentity, realPath } from '../lib/home-path.mjs';
 import { applyInstall, planInstall } from '../lib/install-files.mjs';
 import { readCodexQuota } from '../lib/quota-codex.mjs';
 
@@ -96,7 +96,13 @@ export async function run(argv, {
       return 0;
     }
 
-    const plan = planInstall(homeDir, packageRoot, values.uninstall);
+    let plan;
+    try {
+      plan = planInstall(homeDir, packageRoot, values.uninstall);
+    } catch (error) {
+      if (!values.uninstall) throw new Error(error.message + ' Configuración intacta.');
+      throw error;
+    }
     const defaults = readCodexDefaults({ homeDir });
     if (isRestricted(null, null, defaults)) {
       stdout.write(`Aviso: config.toml tiene un ajuste restringido por defecto (${[defaults.model, defaults.effort].filter(Boolean).join(', ')}).\n`);
@@ -129,6 +135,6 @@ export async function run(argv, {
 }
 
 if (process.argv[1] && lstatSync(resolve(process.argv[1]), { throwIfNoEntry: false })
-  && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+  && pathIdentity(fileURLToPath(import.meta.url)) === pathIdentity(realPath(process.argv[1]))) {
   process.exitCode = await run(process.argv.slice(2));
 }

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import {
   copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync,
   symlinkSync, writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -18,6 +21,7 @@ const originalSettings = '\uFEFF' + JSON.stringify({
 }, null, 4) + '\r\n';
 const originalClaude = '# Reglas\r\nTexto sin salto final';
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
+const manifestName = 'install-manifest.json';
 
 function fixture(t) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'ccd install-')));
@@ -70,7 +74,7 @@ test('CA-18: dry-run de instalación y desinstalación deja intacto el árbol', 
   assert.deepEqual(snapshot(f.home), installed);
 });
 
-test('CA-17 y CA-18: instala, hace copias, repite sin cambios y restaura los bytes originales', async (t) => {
+test('CA-17 y CA-18: instala, respalda, repite sin cambios y retira solo lo instalado', async (t) => {
   const f = fixture(t);
   f.seed();
   writeFileSync(f.state, '{}\n');
@@ -103,12 +107,14 @@ test('CA-17 y CA-18: instala, hace copias, repite sin cambios y restaura los byt
 
   const uninstall = await f.cli(['--uninstall', '--yes']);
   assert.equal(uninstall.code, 0, uninstall.stderr);
-  assert.equal(readFileSync(f.settings, 'utf8'), originalSettings);
+  assert.deepEqual(JSON.parse(readFileSync(f.settings, 'utf8')), {
+    hooks: { PreToolUse: [rtk] }, statusLine: { type: 'command', command: 'status' },
+  });
   assert.equal(readFileSync(f.claudeMd, 'utf8'), originalClaude);
   assert.equal(readFileSync(f.state, 'utf8'), '{}\n');
   assert.throws(() => statSync(f.installed), { code: 'ENOENT' });
   assert.throws(() => statSync(join(f.claude, 'CODEXDELEGATION.md')), { code: 'ENOENT' });
-  assert.equal(readdirSync(f.claude).filter((name) => name.includes('.bak-')).length, 4);
+  assert.equal(readdirSync(f.claude).filter((name) => name.includes('.bak-')).length, 2);
 });
 
 test('un stdin no interactivo vacío cancela sin crear archivos', async (t) => {
@@ -198,25 +204,31 @@ test('respalda reemplazos y al retirar conserva archivos editados y ajenos', asy
   assert.equal(uninstall.code, 0, uninstall.stderr);
   assert.match(uninstall.stdout, /Conservar .*delegation-guard\.mjs/);
   assert.match(uninstall.stdout, /Conservar .*ajeno\.txt/);
-  assert.equal(readFileSync(quota, 'utf8'), 'original');
+  assert.throws(() => statSync(quota), { code: 'ENOENT' });
+  assert.equal(readFileSync(quota + '.bak-20261130-221000', 'utf8'), 'original');
   assert.equal(readFileSync(f.guard, 'utf8'), 'editado');
   assert.equal(readFileSync(foreign, 'utf8'), 'ajeno');
 });
 
-test('desinstalación limpia restaura la ausencia original', async (t) => {
+test('desinstalación limpia retira los archivos y el directorio instalado que creó', async (t) => {
   const f = fixture(t);
   assert.equal((await f.cli(['--yes'])).code, 0);
   assert.equal((await f.cli(['--uninstall', '--yes'])).code, 0);
   for (const path of [f.settings, f.claudeMd, f.installed, join(f.claude, 'CODEXDELEGATION.md')]) {
     assert.throws(() => statSync(path), { code: 'ENOENT' });
   }
-  assert.deepEqual(snapshot(f.home), {});
+  assert.deepEqual(snapshot(f.claude), {});
 });
 
 test('sin manifiesto conserva los archivos y comunica que falta prueba de propiedad', async (t) => {
   const f = fixture(t);
   f.seed();
-  mkdirSync(f.installed);
+  mkdirSync(join(f.installed, 'hooks'), { recursive: true });
+  writeFileSync(f.guard, 'guard de una instalación antigua');
+  writeFileSync(f.settings, JSON.stringify({
+    hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: `node "${f.guard.replaceAll('\\', '/')}"` }] }] },
+  }));
+  writeFileSync(f.claudeMd, '@CODEXDELEGATION.md\n');
   writeFileSync(join(f.claude, 'CODEXDELEGATION.md'), 'reglas ajenas');
   writeFileSync(join(f.installed, 'ajeno.txt'), 'ajeno');
   const before = snapshot(f.home);
@@ -250,13 +262,167 @@ test('desinstalar conserva los saltos añadidos por el usuario junto a la inclus
   assert.equal(readFileSync(f.claudeMd, 'utf8'), 'Texto del usuario\n\n');
 });
 
-test('restaura los bytes del respaldo registrado aunque haya otro posterior equivalente', async (t) => {
+test('instalar, editar, reinstalar y desinstalar conserva las ediciones posteriores', async (t) => {
   const f = fixture(t);
   f.seed();
   assert.equal((await f.cli(['--yes'])).code, 0);
-  writeFileSync(f.settings + '.bak-20261130-221200', originalSettings.replace(/    /g, '  '));
+  const command = JSON.parse(readFileSync(f.settings, 'utf8')).hooks.PreToolUse[1].hooks[0].command;
+  const edited = { hooks: { PreToolUse: [rtk] }, enabled: true };
+  writeFileSync(f.settings, JSON.stringify(edited));
+  writeFileSync(f.claudeMd, 'Texto nuevo del usuario\n');
+  const reinstall = await f.cli(['--yes']);
+  assert.equal(reinstall.code, 0, reinstall.stderr);
+  assert.equal(JSON.parse(readFileSync(f.settings, 'utf8')).hooks.PreToolUse[1].hooks[0].command, command);
   assert.equal((await f.cli(['--uninstall', '--yes'])).code, 0);
-  assert.equal(readFileSync(f.settings, 'utf8'), originalSettings);
+  assert.deepEqual(JSON.parse(readFileSync(f.settings, 'utf8')), edited);
+  assert.equal(readFileSync(f.claudeMd, 'utf8'), 'Texto nuevo del usuario\n');
+  assert.equal(readFileSync(f.settings + '.bak-20261130-221000', 'utf8'), originalSettings);
+});
+
+test('un fallo durante la copia deja ambos archivos intactos y permite reintentar', async (t) => {
+  const f = fixture(t);
+  f.seed();
+  const before = [readFileSync(f.settings), readFileSync(f.claudeMd)];
+  const target = join(f.claude, 'CODEXDELEGATION.md');
+  const rename = fs.renameSync;
+  const fault = t.mock.method(fs, 'renameSync', (source, dest) => {
+    if (dest === target) throw new Error('Fallo de copia inyectado');
+    return rename(source, dest);
+  });
+  syncBuiltinESMExports();
+  let result;
+  try {
+    result = await f.cli(['--yes']);
+  } finally {
+    fault.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.stderr, /configuración intacta/i);
+  assert.match(result.stderr, /Copiado.*delegation-guard\.mjs/i);
+  assert.deepEqual([readFileSync(f.settings), readFileSync(f.claudeMd)], before);
+  assert.throws(() => statSync(join(f.installed, manifestName)), { code: 'ENOENT' });
+  assert.equal((await f.cli(['--yes'])).code, 0);
+  assert.equal((await f.cli(['--uninstall', '--yes'])).code, 0);
+  assert.throws(() => statSync(f.installed), { code: 'ENOENT' });
+});
+
+test('un fallo al activar conserva la propiedad inicial al reintentar', async (t) => {
+  const f = fixture(t);
+  const rename = fs.renameSync;
+  const fault = t.mock.method(fs, 'renameSync', (source, dest) => {
+    if (dest === f.claudeMd) throw new Error('Fallo de activación inyectado');
+    return rename(source, dest);
+  });
+  syncBuiltinESMExports();
+  let result;
+  try {
+    result = await f.cli(['--yes']);
+  } finally {
+    fault.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /Aplicado.*settings\.json/i);
+  assert.doesNotMatch(result.stderr, /Aplicado.*CLAUDE\.md/i);
+  assert.ok(statSync(f.guard).isFile());
+  assert.throws(() => statSync(join(f.installed, manifestName)), { code: 'ENOENT' });
+  assert.equal((await f.cli(['--yes'])).code, 0);
+  assert.equal((await f.cli(['--uninstall', '--yes'])).code, 0);
+  assert.deepEqual(snapshot(f.claude), {});
+});
+
+test('comprueba también el hash de los componentes que no se vuelven a copiar', async (t) => {
+  const f = fixture(t);
+  f.seed();
+  mkdirSync(join(f.installed, 'hooks'), { recursive: true });
+  copyFileSync(join(packageRoot, 'hooks', 'delegation-guard.mjs'), f.guard);
+  const before = [readFileSync(f.settings), readFileSync(f.claudeMd)];
+  const rename = fs.renameSync;
+  const fault = t.mock.method(fs, 'renameSync', (source, dest) => {
+    rename(source, dest);
+    if (dest === join(f.claude, 'CODEXDELEGATION.md')) writeFileSync(f.guard, 'corrompido');
+  });
+  syncBuiltinESMExports();
+  let result;
+  try {
+    result = await f.cli(['--yes']);
+  } finally {
+    fault.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.stderr, /hash.*delegation-guard.mjs/i);
+  assert.match(result.stderr, /configuración intacta/i);
+  assert.deepEqual([readFileSync(f.settings), readFileSync(f.claudeMd)], before);
+  assert.throws(() => statSync(join(f.installed, manifestName)), { code: 'ENOENT' });
+});
+
+test('un manifiesto v1 permite retirar la configuración de forma quirúrgica', async (t) => {
+  const f = fixture(t);
+  f.seed();
+  assert.equal((await f.cli(['--yes'])).code, 0);
+  const path = join(f.installed, manifestName);
+  const { initial, containers, files, config, directories } = JSON.parse(readFileSync(path, 'utf8'));
+  writeFileSync(path, JSON.stringify({
+    version: 1, initial, containers, files: { ...files, ...config }, directories,
+  }));
+  const settings = { hooks: { PreToolUse: [rtk] }, enabled: true };
+  const current = JSON.parse(readFileSync(f.settings, 'utf8'));
+  writeFileSync(f.settings, JSON.stringify({ ...settings, hooks: current.hooks }));
+  const result = await f.cli(['--uninstall', '--yes']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(f.settings, 'utf8')), settings);
+  assert.equal(readFileSync(f.claudeMd, 'utf8'), originalClaude);
+  assert.equal(readFileSync(f.settings + '.bak-20261130-221000', 'utf8'), originalSettings);
+});
+
+test('un manifiesto con un módulo ajeno impide toda desinstalación', async (t) => {
+  const f = fixture(t);
+  assert.equal((await f.cli(['--yes'])).code, 0);
+  const manifestPath = join(f.installed, manifestName);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const relative = 'lib/ajeno.mjs';
+  writeFileSync(join(f.installed, relative), 'ajeno');
+  manifest.files['claude-codex-delegation/' + relative] = {
+    original: null, backups: [], hash: createHash('sha256').update('ajeno').digest('hex'),
+  };
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const before = snapshot(f.home);
+  const result = await f.cli(['--uninstall', '--yes']);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /manifiesto.*inválido/i);
+  assert.deepEqual(snapshot(f.home), before);
+});
+
+test('rechaza un home UNC antes de resolverlo, también en budget', async () => {
+  for (const args of [['--yes'], [...budgetArgs, '--session', 's']]) {
+    let stderr = '';
+    const code = await run([...args, '--home', String.raw`\\ccd-host\ccd-share`], {
+      stderr: { write: (chunk) => { stderr += chunk; } },
+    });
+    assert.equal(code, 1);
+    assert.match(stderr, /home.*UNC/i);
+  }
+});
+
+test('dos grafías del home y del guard registran un solo hook en Windows', { skip: process.platform !== 'win32' }, async (t) => {
+  const f = fixture(t);
+  assert.equal((await f.cli(['--yes'])).code, 0);
+  const settings = JSON.parse(readFileSync(f.settings, 'utf8'));
+  const hook = settings.hooks.PreToolUse[0].hooks[0];
+  hook.command = 'node "' + (f.home.toUpperCase() + f.guard.slice(f.home.length)).replaceAll('\\', '/') + '"';
+  writeFileSync(f.settings, JSON.stringify(settings));
+  const child = spawnSync(process.execPath, [
+    join(packageRoot, 'bin', 'install.mjs'), '--home', f.home.toUpperCase(), '--yes',
+  ], { encoding: 'utf8' });
+  assert.equal(child.status, 0, child.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(f.settings, 'utf8')).hooks.PreToolUse, settings.hooks.PreToolUse);
+  assert.equal(JSON.parse(readFileSync(join(f.installed, manifestName), 'utf8')).command, hook.command);
+  hook.command = 'node "' + f.guard.replaceAll('\\', '/').toLowerCase() + '"';
+  writeFileSync(f.settings, JSON.stringify(settings));
+  assert.equal((await f.cli(['--uninstall', '--yes'])).code, 0);
+  assert.throws(() => statSync(f.settings), { code: 'ENOENT' });
 });
 
 test('rechaza un home con caracteres que el shell expandiría en el comando registrado', async (t) => {
@@ -378,8 +544,8 @@ test('el comando registrado usa el presupuesto del home con espacios sin CCD_HOM
   assert.deepEqual(readFileSync(f.claudeMd, 'utf8'), '@CODEXDELEGATION.md\n');
   const registered = JSON.parse(readFileSync(f.settings, 'utf8')).hooks.PreToolUse[0].hooks[0].command;
   assert.match(registered, /ccd install-/);
-  function invoke(command) {
-    const child = spawnSync(registered, {
+  function invoke(command, hookCommand = registered) {
+    const child = spawnSync(hookCommand, {
       cwd: processHome, env, encoding: 'utf8', shell: true,
       input: JSON.stringify({
         session_id: 'sesion-1', cwd: f.home, tool_name: 'Bash', tool_input: { command },
@@ -398,7 +564,9 @@ test('el comando registrado usa el presupuesto del home con espacios sin CCD_HOM
   state.budget.grantedAt = Math.floor(Date.now() / 1000);
   state.budget.expiresAt = state.budget.grantedAt + 14400;
   writeFileSync(f.state, JSON.stringify(state));
-  const output = invoke('node "C:/fake/codex-companion.mjs" task "Revisa este cambio"');
+  const hookCommand = process.platform === 'win32'
+    ? 'node "' + (f.home.toUpperCase() + f.guard.slice(f.home.length)).replaceAll('\\', '/') + '"' : registered;
+  const output = invoke('node "C:/fake/codex-companion.mjs" task "Revisa este cambio"', hookCommand);
   if (output) assert.equal(JSON.parse(output).hookSpecificOutput.permissionDecision, undefined);
   assert.equal(JSON.parse(readFileSync(f.state, 'utf8')).budget.delegationsUsed, 1);
   assert.deepEqual(snapshot(processHome), {});

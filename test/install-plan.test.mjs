@@ -48,6 +48,16 @@ test('CA-18: conserva los contenedores existentes y retira los creados por el pl
     { hooks: { PreToolUse: [similar, foreign, { ...grouped, hooks: rtk.hooks }] } });
 });
 
+test('Windows reutiliza la grafía registrada y da prioridad al comando exacto al retirar', { skip: process.platform !== 'win32' }, () => {
+  const command = 'node "' + files.guard.replace('Mi home', 'MI HOME') + '"';
+  const alias = { ...installed, hooks: [{ type: 'command', command }] };
+  const settings = { hooks: { PreToolUse: [alias] } };
+  assert.deepEqual(planSettingsChange(settings, files), { next: settings, changes: [] });
+  assert.deepEqual(removeInstalled({ hooks: { PreToolUse: [alias, installed] } }, { ...files, command }),
+    { hooks: { PreToolUse: [installed] } });
+  assert.deepEqual(removeInstalled(settings, files), { hooks: { PreToolUse: [] } });
+});
+
 test('acepta texto de settings vacío o con BOM y rechaza JSON inválido', () => {
   assert.deepEqual(parseSettingsText(' \r\n\t'), {});
   assert.deepEqual(parseSettingsText('\uFEFF{ "setting": true }'), { setting: true });

@@ -6,14 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { evaluate, protectsState } from '../lib/guard-rules.mjs';
 import { parseCodexCommand, isRestricted, readCodexDefaults } from '../lib/command-parse.mjs';
 import { emptyState, loadState, saveState } from '../lib/state.mjs';
-import { canonicalHome, inspectHomeFile } from '../lib/home-path.mjs';
+import { canonicalHome, inspectHomeFile, pathIdentity } from '../lib/home-path.mjs';
 import { readCodexQuota } from '../lib/quota-codex.mjs';
 
 const EMPTY = { stdout: '' };
 const installDir = path.resolve(import.meta.dirname, '..');
 const claudeDir = path.dirname(installDir);
-const installedHome = path.basename(installDir) === 'claude-codex-delegation'
-  && path.basename(claudeDir) === '.claude' ? path.dirname(claudeDir) : null;
+const installedHome = pathIdentity(path.basename(installDir)) === 'claude-codex-delegation'
+  && pathIdentity(path.basename(claudeDir)) === '.claude' ? path.dirname(claudeDir) : null;
 
 const decisionOut = (decision, reason) => ({
   stdout: JSON.stringify({
@@ -137,7 +137,7 @@ function readStdin() {
   try { return fs.readFileSync(0, 'utf8'); } catch { return ''; }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (process.argv[1] && pathIdentity(fileURLToPath(import.meta.url)) === pathIdentity(path.resolve(process.argv[1]))) {
   let out = EMPTY;
   try { out = handle(readStdin()); } catch { /* nunca fallar */ }
   if (out.stdout) process.stdout.write(out.stdout);
