@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const ruta = fileURLToPath(new URL('../CODEXDELEGATION.md', import.meta.url));
 const texto = readFileSync(ruta, 'utf8');
+const spec = readFileSync(new URL('../docs/SPEC-DELEG-001.md', import.meta.url), 'utf8');
 
 const TITULOS = [
   'Cuándo delegar',
@@ -16,6 +17,27 @@ const TITULOS = [
   'Presupuesto y confirmaciones',
   'Protocolo de traspaso por archivos',
 ];
+
+test('M0 figura como completo y el statusline como descartado', () => {
+  const m0 = readFileSync(new URL('../docs/m0-verification.md', import.meta.url), 'utf8');
+  const status = m0.split(/\r?\n/)[2];
+  assert.match(status, /Estado: \*\*completo\*\*/i);
+  assert.match(status, /statusline descartado/i);
+});
+
+test('la sección 8.2 exige identificar el agente y justificar también las sugerencias', () => {
+  const section = spec.split('### 8.2 ')[1].split('### 8.3 ')[0];
+  assert.match(section, /permiso solicitado.*agente que la usa/i);
+  assert.match(section, /sugerencia.*misma justificación/i);
+});
+
+test('RNF-03 y 9.3 incluyen Bash, Write y Edit', () => {
+  const requirement = spec.split(/\r?\n/).find((line) => line.startsWith('| RNF-03 |'));
+  const section = spec.split('### 9.3 ')[1].split('## 10. ')[0];
+  for (const text of [requirement, section]) {
+    for (const tool of ['Bash', 'Write', 'Edit']) assert.ok(text.includes(tool), `falta ${tool}`);
+  }
+});
 
 test('el documento contiene cada sección obligatoria', () => {
   const lineas = texto.split(/\r?\n/);

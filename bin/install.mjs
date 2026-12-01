@@ -16,6 +16,12 @@ const help = [
   '     claude-codex-delegation budget --codex-pct <n> --delegations <n> [--background <n>] --session <id> [--home <directorio>]',
 ].join('\n');
 
+const budgetHelp = [
+  'Pide a Claude el id para --session. Claude puede leerlo de su sesión.',
+  'Ejecuta el comando desde PowerShell, en la raíz del repositorio.',
+  '  $sessionId = Read-Host \'Id de la sesión de Claude\'; node ./bin/install.mjs budget --codex-pct 10 --delegations 5 --background 1 --session "$sessionId"',
+].join('\n');
+
 async function confirm(stdin, stdout) {
   stdout.write('¿Aplicar estos cambios? [s/N] ');
   const lines = createInterface({ input: stdin, crlfDelay: Infinity });
@@ -28,14 +34,16 @@ async function confirm(stdin, stdout) {
 }
 
 function budgetOptions(values) {
-  if (!values.session?.trim()) throw new Error('Falta --session <id>.');
+  const sessionId = values.session;
+  if (!sessionId?.trim()) throw new Error('Falta --session <id>.');
+  if (sessionId !== sessionId.trim()) throw new Error('--session no admite espacios en blanco al principio ni al final.');
   const codexPct = Number(values['codex-pct']);
   const delegations = Number(values.delegations);
   const background = Number(values.background ?? 1);
-  if (!Number.isFinite(codexPct) || codexPct <= 0) throw new Error('--codex-pct debe ser un número positivo.');
-  if (!Number.isInteger(delegations) || delegations <= 0) throw new Error('--delegations debe ser un entero positivo.');
-  if (!Number.isInteger(background) || background <= 0) throw new Error('--background debe ser un entero positivo.');
-  return { sessionId: values.session, codexPct, delegations, background };
+  if (!Number.isFinite(codexPct) || codexPct <= 0 || codexPct > 100) throw new Error('--codex-pct debe ser mayor que 0 y como máximo 100.');
+  if (!Number.isSafeInteger(delegations) || delegations <= 0) throw new Error('--delegations debe ser un entero positivo seguro.');
+  if (!Number.isSafeInteger(background) || background <= 0) throw new Error('--background debe ser un entero positivo seguro.');
+  return { sessionId, codexPct, delegations, background };
 }
 
 export async function run(argv, {
@@ -75,6 +83,7 @@ export async function run(argv, {
   }
   if (values.help) {
     stdout.write(help + '\n');
+    if (isBudget) stdout.write('\n' + budgetHelp + '\n');
     return 0;
   }
   try {

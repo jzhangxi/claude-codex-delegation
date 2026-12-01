@@ -1,6 +1,6 @@
 # Resultados de M0 (verificación en esta instalación)
 
-Fecha: 2026-12-01. Cliente: aplicación de escritorio de Claude (pestaña Code), `permission_mode: auto`. Estado: **parcial**, falta la prueba del statusline en la terminal.
+Fecha: 2026-12-01. Cliente: aplicación de escritorio de Claude (pestaña Code), `permission_mode: auto`. Estado: **completo**. Statusline descartado por decisión de diseño.
 
 ## Hook PreToolUse (verificado)
 
@@ -27,7 +27,7 @@ node "C:/Users/Usuario/.claude/plugins/cache/openai-codex/codex/1.0.6/scripts/co
 - **El prompt completo va dentro del comando entre comillas.** Un parser que busque `--effort` en todo el texto puede dar falsos positivos si el prompt menciona esos textos. El parser (tarea 8) debe leer solo las opciones antes del texto del prompt.
 - Subcomandos `review`, `adversarial-review`, `status`, `result` y `cancel`: no observados todavía.
 
-## Statusline (pendiente)
+## Statusline (descartado)
 
 El `statusLine` temporal (`spike/m0-statusline.mjs`) **no se ejecutó** en la aplicación de escritorio: tras dos sesiones de escritorio (la de esta tarea y otra de prueba de la persona usuaria, ambas con el hook activo) no existe `~/.claude/m0-dump/statusline-latest.json`. La aplicación de escritorio no ejecuta el comando de statusline, y la entrada del hook no incluye `rate_limits`. Conclusión: **en el escritorio la cuota de Claude no llega de forma automática.** La persona usuaria no usa terminal, así que no se prueba ahí.
 

@@ -531,6 +531,32 @@ test('budget rechaza sesión ausente, decimales en contadores y cuota desconocid
   assert.throws(() => statSync(f.state), { code: 'ENOENT' });
 });
 
+for (const [option, value, error] of [
+  ['--delegations', '9007199254740992', /entero positivo seguro/],
+  ['--background', '9007199254740992', /entero positivo seguro/],
+  ['--codex-pct', '100.1', /mayor que 0.*100/],
+  ['--session', '', /Falta --session/],
+  ['--session', ' s', /espacios.*principio.*final/],
+  ['--session', 's\t', /espacios.*principio.*final/],
+]) {
+  test(`budget rechaza ${option} con valor ${JSON.stringify(value)}`, async (t) => {
+    const f = fixture(t);
+    const args = { '--codex-pct': '10', '--delegations': '3', '--session': 's', [option]: value };
+    const result = await f.cli(['budget', ...Object.entries(args).flat()]);
+    assert.equal(result.code, 2, result.stderr);
+    assert.match(result.stderr, error);
+    assert.deepEqual(snapshot(f.home), {});
+  });
+}
+
+test('budget --help explica cómo pedir el id a Claude y da un ejemplo para PowerShell', async (t) => {
+  const result = await fixture(t).cli(['budget', '--help']);
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /pide a Claude.*puede leerlo.*sesión/i);
+  assert.match(result.stdout, /PowerShell/i);
+  assert.match(result.stdout, /^\s*\$sessionId = Read-Host '[^']+'; node \.\/bin\/install\.mjs budget --codex-pct 10 --delegations 5 --background 1 --session "\$sessionId"$/m);
+});
+
 test('el comando registrado usa el presupuesto del home con espacios sin CCD_HOME', async (t) => {
   const f = fixture(t);
   const processHome = fixture(t).home;

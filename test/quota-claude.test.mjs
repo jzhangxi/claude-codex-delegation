@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { claudeQuotaFromReport, describeIgnoredWindows } from '../lib/quota-claude.mjs';
 
 const NOW = 1_800_000_000;
@@ -59,4 +60,45 @@ test('resetsAt pasado: ventana expired y agente stale', () => {
   const q = claudeQuotaFromReport({ fiveHourPct: 36, fiveHourResetsAt: NOW - 10 }, NOW);
   assert.equal(q.fiveHour.expired, true);
   assert.equal(q.stale, true);
+});
+
+test('acepta exactamente 100 % en ambas ventanas sin modificar el informe', () => {
+  const report = Object.freeze({
+    fiveHourPct: 100, fiveHourResetsAt: NOW + H,
+    sevenDayPct: 100, sevenDayResetsAt: NOW + H,
+  });
+  const quota = claudeQuotaFromReport(report, NOW);
+  assert.equal(quota.fiveHour.usedPct, 100);
+  assert.equal(quota.sevenDay.usedPct, 100);
+  assert.equal(quota.effectiveRemainingPct, 0);
+  assert.deepEqual(describeIgnoredWindows(report), []);
+});
+
+test('ignora Infinity y un porcentaje numérico pasado como string', () => {
+  const report = {
+    fiveHourPct: Infinity, fiveHourResetsAt: NOW + H,
+    sevenDayPct: '36', sevenDayResetsAt: NOW + H,
+  };
+  const quota = claudeQuotaFromReport(report, NOW);
+  assert.equal(quota.fiveHour, null);
+  assert.equal(quota.sevenDay, null);
+  assert.equal(quota.available, false);
+  assert.equal(describeIgnoredWindows(report).length, 2);
+});
+
+test('undefined y null dejan las dos ventanas sin dato', () => {
+  for (const report of [undefined, null]) {
+    const quota = claudeQuotaFromReport(report, NOW);
+    assert.equal(quota.available, false);
+    assert.equal(quota.fiveHour, null);
+    assert.equal(quota.sevenDay, null);
+    assert.equal(describeIgnoredWindows(report).length, 2);
+  }
+});
+
+test('las duraciones de las ventanas de Claude se definen una sola vez', () => {
+  const source = readFileSync(new URL('../lib/quota-claude.mjs', import.meta.url), 'utf8');
+  for (const duration of [300, 10080]) {
+    assert.equal(source.match(new RegExp(`\\b${duration}\\b`, 'g'))?.length, 1, `${duration} min`);
+  }
 });

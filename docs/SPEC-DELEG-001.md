@@ -95,7 +95,7 @@ Prioridad: **D** = debe, **R** = debería. La columna V indica cómo se verifica
 |---|---|
 | RNF-01 | Todo el código en Node.js (`.mjs`) sin dependencias externas, compatible con la versión 24.15.0 instalada. |
 | RNF-02 | Sin efecto (statusline descartado tras M0). |
-| RNF-03 | El hook debe ejecutarse en menos de 300 ms por llamada de Bash y no debe afectar a los comandos que no tengan relación con Codex. |
+| RNF-03 | El hook debe ejecutarse en menos de 300 ms por llamada de Bash, Write o Edit y debe dejar pasar sin cambios las llamadas ajenas a Codex y al presupuesto de delegación. |
 | RNF-04 | Ninguna pieza modifica `settings.json` ni `CLAUDE.md` sin confirmación explícita. |
 | RNF-05 | Las piezas instaladas no dependen de la unidad `S:` ni de un clon del repositorio. |
 | RNF-06 | La instalación por `npx` fija la versión a una etiqueta; el repositorio se etiqueta en cada versión. |
@@ -154,7 +154,7 @@ Condiciones del dato de Claude: solo suscripciones Pro, Max y Ultra; aparece tra
 
 Niveles declarados por Codex para Sol y Astra: `low`, `medium`, `high`, `xhigh`, `max`, `ultra` (`~/.codex/models_cache.json`). Que `xhigh` sea restringido es decisión de esta especificación.
 
-Uso de una configuración restringida: solo con indicación explícita de la persona usuaria, o con permiso solicitado por Claude que incluya tarea, motivo por el que el nivel por defecto no basta, configuración propuesta, cuota efectiva, máximo de rondas y coste esperado (o "coste no medido"). Un permiso vale para esa tarea; un reintento con más esfuerzo requiere permiso nuevo.
+El uso de una configuración restringida requiere indicación explícita de la persona usuaria o permiso solicitado por Claude. La petición describe la tarea, por qué el nivel por defecto no basta, la configuración propuesta, el agente que la usa, la cuota efectiva, el máximo de rondas y el coste esperado (o «coste no medido»). Una sugerencia de configuración restringida lleva la misma justificación por escrito. El permiso vale para esa tarea. Un reintento con más esfuerzo requiere permiso nuevo.
 
 ### 8.3 Umbrales y recomendación
 
@@ -263,7 +263,7 @@ Esquema JSON propuesto (el formato exacto lo fija quien construya):
 
 ### 9.3 Hook (a verificar en M0)
 
-Entrada por stdin: JSON con la herramienta y el comando de Bash. Salida: JSON con la decisión (`allow`, `ask` o `deny`) y el texto del motivo. Los nombres exactos de campos y cómo se muestra la petición se confirman en la fase M0.
+El hook recibe por stdin un JSON con la herramienta y su entrada. Bash aporta `tool_input.command`. Write y Edit aportan `tool_input.file_path`. Salida: JSON con la decisión (`allow`, `ask` o `deny`) y el texto del motivo. Los nombres exactos de campos y cómo se muestra la petición se confirman en la fase M0.
 
 ## 10. Criterios de aceptación
 
