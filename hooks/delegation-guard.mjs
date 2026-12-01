@@ -4,21 +4,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate, protectsState } from '../lib/guard-rules.mjs';
-import { parseCodexCommand, isRestricted, readCodexDefaults } from '../lib/command-parse.mjs';
-import { emptyState, loadState, saveState } from '../lib/state.mjs';
+import { parseAllCodexCommands, isRestricted, readCodexDefaults } from '../lib/command-parse.mjs';
+import { budgetActive, emptyState, loadState, saveState } from '../lib/state.mjs';
 import { canonicalHome, inspectHomeFile, pathIdentity } from '../lib/home-path.mjs';
 import { readCodexQuota } from '../lib/quota-codex.mjs';
 
 const EMPTY = { stdout: '' };
+const SEVERITY = { allow: 0, ask: 1, deny: 2 };
 const installDir = path.resolve(import.meta.dirname, '..');
 const claudeDir = path.dirname(installDir);
 const installedHome = pathIdentity(path.basename(installDir)) === 'claude-codex-delegation'
   && pathIdentity(path.basename(claudeDir)) === '.claude' ? path.dirname(claudeDir) : null;
 
-const decisionOut = (decision, reason) => ({
+const decisionOut = (decision, reason, additionalContext) => ({
   stdout: JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: reason,
+      additionalContext,
     },
   }),
 });
@@ -30,11 +32,11 @@ const contextOut = (text) => ({
 });
 
 // Normaliza la ruta para que grafías distintas del mismo directorio den la misma clave.
-export function normalizeRepoPath(p) {
+export function normalizeRepoPath(p, cwd = process.cwd()) {
   let x = String(p);
   const m = /^[/]([a-zA-Z])([/].*)?$/.exec(x.split(String.fromCharCode(92)).join('/'));
   if (process.platform === 'win32' && m) x = `${m[1]}:${m[2] ?? '/'}`;
-  x = path.resolve(x).split(path.sep).join('/');
+  x = path.resolve(cwd, x).split(path.sep).join('/');
   if (process.platform === 'win32') x = x.toLowerCase();
   return x;
 }
@@ -51,10 +53,19 @@ export function findRepoKey(cwd) {
   }
 }
 
+function effectiveRepoKey(cwd, parsed) {
+  let directory = typeof cwd === 'string' && cwd ? normalizeRepoPath(cwd) : undefined;
+  if (parsed.leadingCwd) directory = normalizeRepoPath(parsed.leadingCwd, directory);
+  if (parsed.tool === 'companion' && parsed.cwd) directory = normalizeRepoPath(parsed.cwd, directory);
+  return findRepoKey(directory);
+}
+
 export function handle(inputJson, deps = {}) {
-  let parsed = null;
+  let commands = [];
   let defaults = null;
-  let res = null;
+  let decision = 'allow';
+  const reasons = [];
+  const warnings = new Set();
   try {
     let input;
     try { input = JSON.parse(inputJson); } catch { return EMPTY; }
@@ -73,12 +84,11 @@ export function handle(inputJson, deps = {}) {
     }
     if (toolName !== 'Bash') return EMPTY;
 
-    parsed = parseCodexCommand(command);
-    if (!parsed) return EMPTY;
+    commands = parseAllCodexCommands(command);
+    if (!commands.length) return EMPTY;
 
     const quotaFn = deps.readCodexQuota ?? readCodexQuota;
     const defaultsFn = deps.readCodexDefaults ?? readCodexDefaults;
-    const repoKey = findRepoKey(input.cwd);
     defaults = defaultsFn({ homeDir });
     let codexQuota = null;
     try { codexQuota = quotaFn({ homeDir, nowSec }); } catch { codexQuota = null; }
@@ -91,39 +101,55 @@ export function handle(inputJson, deps = {}) {
       statePath = { home, target };
       state = loadState(target);
     } catch { /* tratar el estado inaccesible como ausente */ }
-    res = evaluate({
-      parsed, codexQuota, state, sessionId: input.session_id, repoKey,
-      toolUseId: input.tool_use_id, nowSec, defaults,
-    });
+    const sessionId = input.session_id;
+    const runInBackground = ti.run_in_background === true;
+    let nextState = state;
+    for (const parsed of commands) {
+      const result = evaluate({
+        parsed, codexQuota, state: nextState, sessionId, repoKey: effectiveRepoKey(input.cwd, parsed),
+        toolUseId: input.tool_use_id, nowSec, defaults, runInBackground,
+      });
+      nextState = result.nextState;
+      if (SEVERITY[result.decision] > SEVERITY[decision]) decision = result.decision;
+      if (result.reason) reasons.push(result.reason);
+      for (const warning of result.warnings) warnings.add(warning);
+    }
 
     // Nota: dos hooks simultáneos pueden pisarse los contadores (lectura-modificación-escritura
     // sin bloqueo). Riesgo aceptado y documentado; no se añade bloqueo.
     let saveFailed = false;
-    if (res.decision !== 'deny' && JSON.stringify(res.nextState) !== JSON.stringify(state)) {
+    if (decision !== 'deny' && JSON.stringify(nextState) !== JSON.stringify(state)) {
       if (!statePath) saveFailed = true;
       else {
         try {
           inspectHomeFile(statePath.home, statePath.target);
-          saveState(statePath.target, res.nextState);
+          saveState(statePath.target, nextState);
         } catch { saveFailed = true; }
       }
     }
-    const note = ' (No se pudo guardar el estado de delegación; los contadores no se actualizaron.)';
-    if (res.decision === 'deny' || res.decision === 'ask') {
-      return decisionOut(res.decision, saveFailed ? res.reason + note : res.reason);
+    if (saveFailed) {
+      const note = 'No se pudo guardar el estado de delegación; los contadores no se actualizaron.';
+      if (budgetActive(state, sessionId, nowSec) && commands.some((parsed) => parsed.long)) {
+        decision = 'ask';
+        reasons.push('No se pudo guardar el consumo del presupuesto. Pide confirmación a la persona usuaria.');
+      } else if (decision === 'ask') {
+        reasons.push(note);
+      } else {
+        warnings.add(note);
+      }
     }
-    const warnings = [...(res.warnings || [])];
-    if (saveFailed) warnings.push(note.trim());
-    if (warnings.length) return contextOut(warnings.join(' '));
+    const additionalContext = [...warnings].join(' ');
+    if (decision !== 'allow') return decisionOut(decision, reasons.join(' '), additionalContext || undefined);
+    if (additionalContext) return contextOut(additionalContext);
     return EMPTY;
   } catch {
     // Si ya hay un ask/deny calculado, se conserva.
-    if (res && (res.decision === 'ask' || res.decision === 'deny')) {
-      return decisionOut(res.decision, res.reason);
+    if (decision !== 'allow') {
+      return decisionOut(decision, reasons.join(' '), [...warnings].join(' ') || undefined);
     }
     // Regla 8: fallo del hook.
     try {
-      if (parsed && isRestricted(parsed.model, parsed.effort, defaults ?? { model: null, effort: null })) {
+      if (commands.some((parsed) => isRestricted(parsed.model, parsed.effort, defaults))) {
         return decisionOut('ask', 'El freno de delegación falló y la configuración de Codex es restringida: '
           + 'se pide confirmación por precaución.');
       }

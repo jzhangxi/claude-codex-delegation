@@ -124,6 +124,22 @@ test('cuota semanal consumida desde la concesión >= límite -> ask', () => {
   assert.equal(ev({ codexQuota: quota({ sevenDay: { usedPct: 29 } }) }).decision, 'allow');
 });
 
+test('I6b: descenso de cuota semanal pide confirmación y mantiene los otros límites', () => {
+  const codexQuota = quota({ sevenDay: { usedPct: 19 } });
+  const r = ev({ codexQuota });
+  assert.equal(r.decision, 'ask');
+  assert.match(r.reason, /no se puede medir.*ventana semanal.*reiniciado/i);
+  assert.equal(r.nextState.budget.delegationsUsed, 1);
+  assert.equal(ev({ codexQuota: quota({ sevenDay: { usedPct: 20 } }) }).decision, 'allow');
+
+  const used = ev({ codexQuota, state: st({ budget: budget({ delegationsUsed: 5 }) }) });
+  assert.match(used.reason, /delegaciones usadas 5 de 5/);
+  const activeTasks = [{ id: 'a', repo: 'r1', startedAt: NOW - 10, background: true }];
+  const background = ev({ codexQuota, parsed: parsed({ background: true }),
+    state: st({ budget: budget(), activeTasks }) });
+  assert.match(background.reason, /tareas en segundo plano activas/);
+});
+
 test('presupuesto vigente con porcentajes inválidos se considera agotado', () => {
   for (const field of ['startCodexUsedPct', 'codexPctLimit']) {
     for (const value of [NaN, Infinity, -Infinity, '10', null, undefined]) {
@@ -167,15 +183,20 @@ test('tarea en primer plano nunca se añade; en segundo plano añade una', () =>
   assert.deepEqual(r.nextState.activeTasks, [{ id: 't1', repo: 'r1', startedAt: NOW, background: true }]);
 });
 
-test('result y cancel limpian tareas del repo y permiten', () => {
+test('I2: result y cancel permiten y conservan las tareas hasta los 7200 s', () => {
   const tasks = [
     { id: 'a', repo: 'r1', startedAt: NOW - 10, background: true },
     { id: 'b', repo: 'r2', startedAt: NOW - 10, background: true },
   ];
   for (const sub of ['result', 'cancel']) {
-    const r = ev({ parsed: parsed({ subcommand: sub, long: false }), state: st({ activeTasks: tasks }) });
+    const p = parsed({ subcommand: sub, long: false });
+    const r = ev({ parsed: p, state: st({ activeTasks: tasks }) });
     assert.equal(r.decision, 'allow');
-    assert.deepEqual(r.nextState.activeTasks.map((x) => x.id), ['b']);
+    assert.deepEqual(r.nextState.activeTasks, tasks);
+    const beforeTtl = ev({ parsed: p, state: r.nextState, nowSec: NOW - 10 + 7199 });
+    assert.deepEqual(beforeTtl.nextState.activeTasks, tasks);
+    const atTtl = ev({ parsed: p, state: r.nextState, nowSec: NOW - 10 + 7200 });
+    assert.deepEqual(atTtl.nextState.activeTasks, []);
   }
 });
 

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseCodexCommand, isRestricted, readCodexDefaults } from '../lib/command-parse.mjs';
+import * as parser from '../lib/command-parse.mjs';
+
+const { parseCodexCommand, isRestricted, readCodexDefaults } = parser;
 
 const C = 'C:/Users/Usuario/.claude/plugins/cache/openai-codex/codex/1.0.6/scripts/codex-companion.mjs';
 const W = 'C:\\Users\\Usuario\\.claude\\plugins\\codex-companion.mjs';
@@ -55,6 +57,34 @@ test('--background, --resume y --write', () => {
   assert.equal(r.background, true);
   assert.equal(r.resume, true);
   assert.equal(r.write, true);
+});
+
+test('I1: --resume-last del companion marca la tarea como reanudación', () => {
+  const parsed = parseCodexCommand(`node "${C}" task --resume-last "p"`);
+  assert.equal(parsed.resume, true);
+  assert.equal(parsed.long, true);
+});
+
+test('I1: codex exec resume se clasifica como reanudación larga', () => {
+  const parsed = parseCodexCommand('codex exec --model gpt-6.2-sol resume --last');
+  assert.equal(parsed.subcommand, 'resume');
+  assert.equal(parsed.long, true);
+});
+
+test('I3: parseAllCodexCommands devuelve todos los comandos simples en orden', () => {
+  const command = `node "${C}" status && node "${C}" result; codex exec "a && b" | node "${C}" review`;
+  assert.equal(typeof parser.parseAllCodexCommands, 'function');
+  const all = parser.parseAllCodexCommands(command);
+  assert.deepEqual(all.map((p) => p.subcommand), ['status', 'result', 'exec', 'review']);
+  assert.deepEqual(parseCodexCommand(command), all[0]);
+  assert.deepEqual(parser.parseAllCodexCommands('git status'), []);
+});
+
+test('I3: valor pegado con comillas conserva el flag y el prompt entero sigue siendo texto', () => {
+  assert.equal(parseCodexCommand(`node "${C}" task --effort="ultra" "p"`).effort, 'ultra');
+  assert.equal(parseCodexCommand(`node "${C}" task --model='gpt-6.2-astra' "p"`).model, 'gpt-6.2-astra');
+  assert.equal(parseCodexCommand('codex exec --config=model="gpt-6.2-astra" "p"').model, 'gpt-6.2-astra');
+  assert.equal(parseCodexCommand(`node "${C}" task "--effort=ultra"`).effort, null);
 });
 
 test('GUARDA: texto del prompt nunca se lee como opción', () => {

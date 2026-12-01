@@ -76,7 +76,7 @@ Prioridad: **D** = debe, **R** = debería. La columna V indica cómo se verifica
 | RF-08 | El hook debe pedir confirmación cuando la cuota efectiva del agente de destino sea menor del 15 % y la llamada sea una delegación larga. | D | CA-09 |
 | RF-09 | El hook debe impedir más de una tarea de Codex activa a la vez, salvo confirmación expresa de la persona usuaria. | D | CA-10 |
 | RF-10 | El hook debe contar las rondas por tarea y bloquear la que supere el tope. | D | CA-11 |
-| RF-11 | Solo la persona usuaria debe poder conceder un presupuesto, con límites de cuota consumida, número de delegaciones y tareas en segundo plano. | D | CA-12 |
+| RF-11 | La concesión del presupuesto se reserva a la persona usuaria, con confirmación del hook sobre intentos visibles y con límites de cuota consumida, número de delegaciones y tareas en segundo plano. | D | CA-12 |
 | RF-12 | Un presupuesto debe caducar con la sesión de Claude o a las 4 horas, lo que ocurra antes, y no debe renovarse solo. | D | CA-13 |
 | RF-13 | Al agotarse cualquier límite del presupuesto, el hook debe volver a pedir confirmación. | D | CA-14 |
 | RF-14 | Ante un fallo propio del hook (lectura de cuota o de estado), debe permitir la llamada con aviso, salvo que sea una configuración restringida, en cuyo caso debe pedir confirmación. | D | CA-15 |
@@ -280,7 +280,7 @@ El hook recibe por stdin un JSON con la herramienta y su entrada. Bash aporta `t
 | CA-09 | Con cuota efectiva simulada del 10 %, una delegación larga pide confirmación. |
 | CA-10 | Con una tarea activa, una segunda se bloquea o pide confirmación. |
 | CA-11 | Al superar el tope de rondas, el hook bloquea la siguiente. |
-| CA-12 | Claude no puede crear ni ampliar un presupuesto: el comando solo se ejecuta por la persona usuaria y el hook ignora presupuestos con origen no válido. |
+| CA-12 | La creación y ampliación del presupuesto se reservan a la persona usuaria, con confirmación del hook sobre intentos visibles de ejecutar el comando o tocar el archivo de estado. |
 | CA-13 | Un presupuesto con más de 4 horas o de otra sesión deja de aplicar. |
 | CA-14 | Al alcanzar el número de delegaciones o la cuota consumida del presupuesto, la siguiente pide confirmación. |
 | CA-15 | Sin efecto (snapshot descartado tras M0). |
@@ -290,7 +290,7 @@ El hook recibe por stdin un JSON con la herramienta y su entrada. Bash aporta `t
 | CA-19 | Con `config.toml` en `xhigh`, el instalador avisa y no lo modifica. |
 | CA-20 | Una sesión nueva de Claude carga `CODEXDELEGATION.md` (comprobable pidiendo sus reglas). |
 | CA-21 | Existen el protocolo de calibración y la plantilla de registro. |
-| CA-22 | Con `--claude-5h 40` y sin más datos de Claude, el informe incluye a Claude con ese valor marcado como reportado. |
+| CA-22 | Cada porcentaje de Claude requiere la hora de reinicio de su ventana. Con `--claude-5h 40 --claude-5h-resets <reinicio>` y sin más datos de Claude, el informe incluye ese valor marcado como reportado. |
 | CA-23 | El ritmo se calcula con `resets_at` y la duración de la ventana. |
 | CA-24 | El hook cumple el tiempo de RNF-03 en el equipo de la persona usuaria. |
 
