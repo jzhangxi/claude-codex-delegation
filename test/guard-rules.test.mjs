@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { evaluate, protectsState } from '../lib/guard-rules.mjs';
 import { emptyState } from '../lib/state.mjs';
 
@@ -45,6 +46,15 @@ test('restringida gana a ronda sobre tope', () => {
   assert.equal(r.decision, 'ask');
 });
 
+test('restringida informa también del tope de rondas alcanzado', () => {
+  const p = parsed({ subcommand: 'review', long: false, effort: 'max' });
+  const s = st({ rounds: { r1: 4 } });
+  const r = ev({ parsed: p, state: s, roundCap: 4 });
+  assert.equal(r.decision, 'ask');
+  assert.match(r.reason, /Configuración restringida.*Además, el tope de rondas está superado \(4 de 4\)\.$/);
+  assert.doesNotMatch(ev({ parsed: p, state: s, roundCap: 5 }).reason, /está superado/);
+});
+
 test('rondas 1-3 incrementan por review/adversarial-review/resume; la 4 con tope 3 -> deny (CA-11)', () => {
   let s = st({ budget: budget() });
   const cmds = [
@@ -79,6 +89,16 @@ test('delegación larga no-resume reinicia rounds', () => {
   assert.equal(r.nextState.rounds.r2, 1);
 });
 
+test('codex-cli resume cuenta como ronda aunque parsed.resume sea false', () => {
+  const p = parsed({ tool: 'codex-cli', subcommand: 'resume', resume: false });
+  const r = ev({ parsed: p, state: st({ budget: budget(), rounds: { r1: 2 } }) });
+  assert.equal(r.decision, 'allow');
+  assert.equal(r.nextState.rounds.r1, 3);
+  const denied = ev({ parsed: p, state: r.nextState });
+  assert.equal(denied.decision, 'deny');
+  assert.equal(denied.nextState.rounds.r1, 3);
+});
+
 test('larga sin presupuesto -> ask (CA-07); otra sesión también', () => {
   assert.equal(ev({ state: st() }).decision, 'ask');
   const r = ev({ sessionId: 'otra' });
@@ -102,6 +122,17 @@ test('cuota semanal consumida desde la concesión >= límite -> ask', () => {
   const r = ev({ codexQuota: quota({ sevenDay: { usedPct: 30 } }) });
   assert.equal(r.decision, 'ask');
   assert.equal(ev({ codexQuota: quota({ sevenDay: { usedPct: 29 } }) }).decision, 'allow');
+});
+
+test('presupuesto vigente con porcentajes inválidos se considera agotado', () => {
+  for (const field of ['startCodexUsedPct', 'codexPctLimit']) {
+    for (const value of [NaN, Infinity, -Infinity, '10', null, undefined]) {
+      const state = st({ budget: budget({ [field]: value }) });
+      const r = ev({ state });
+      assert.equal(r.decision, 'ask', `${field}: ${value}`);
+      assert.match(r.reason, /Presupuesto.*agotado.*presupuesto inválido/i);
+    }
+  }
 });
 
 test('cuota ausente en presupuesto -> allow con warning', () => {
@@ -173,6 +204,17 @@ test('cuota caducada o ausente -> allow con warning', () => {
   assert.deepEqual(ev().warnings, []);
 });
 
+test('delegación larga avisa si la cuota vigente no tiene porcentaje efectivo finito', () => {
+  for (const value of [NaN, Infinity, -Infinity, '60', null, undefined]) {
+    const codexQuota = quota({ effectiveRemainingPct: value });
+    const r = ev({ codexQuota });
+    assert.equal(r.decision, 'allow');
+    assert.match(r.warnings.join(' '), /porcentaje efectivo.*Codex/i);
+    assert.deepEqual(ev({ codexQuota, parsed: parsed({ subcommand: 'review', long: false }) }).warnings, []);
+    assert.doesNotMatch(ev({ codexQuota: { ...codexQuota, stale: true } }).warnings.join(' '), /porcentaje efectivo/i);
+  }
+});
+
 test('review sin presupuesto -> allow (no es delegación larga) y no reinicia rondas', () => {
   const r = ev({ parsed: parsed({ subcommand: 'review', long: false }), state: st({ rounds: { r1: 1 } }) });
   assert.equal(r.decision, 'allow');
@@ -192,6 +234,26 @@ test('nextState no comparte referencias con input.state', () => {
   r.nextState.activeTasks[0].id = 'zzz';
   r.nextState.rounds.r1 = 77;
   assert.equal(JSON.stringify(s), snap);
+});
+
+test('evaluate inicializa activeTasks y rounds cuando faltan', () => {
+  const state = { budget: budget() };
+  const r = ev({ state });
+  assert.equal(r.decision, 'allow');
+  assert.deepEqual(r.nextState.activeTasks, []);
+  assert.deepEqual(r.nextState.rounds, { r1: 0 });
+  const skipped = ev({ state, parsed: null });
+  assert.deepEqual(skipped.nextState, { ...state, activeTasks: [], rounds: {} });
+  assert.deepEqual(state, { budget: budget() });
+});
+
+test('protectsState documenta el alcance de su detección textual', () => {
+  const source = readFileSync(new URL('../lib/guard-rules.mjs', import.meta.url), 'utf8');
+  const comment = source.match(/((?:^\/\/[^\r\n]*\r?\n)+)export function protectsState\(/m)?.[1] ?? '';
+  assert.match(comment, /coincidencia de texto/i);
+  assert.match(comment, /ofuscados.*eludir/i);
+  assert.match(comment, /solo la persona usuaria puede conceder.*presupuesto/i);
+  assert.match(comment, /pide confirmación.*intento visible/i);
 });
 
 test('protectsState', () => {

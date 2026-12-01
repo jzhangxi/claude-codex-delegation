@@ -48,6 +48,60 @@ test('ida y vuelta, descarta campos desconocidos', () => {
   } finally { cleanup(d); }
 });
 
+test('loadState descarta solo las tareas y rondas corruptas', () => {
+  const d = tmp();
+  try {
+    const p = path.join(d, 's.json');
+    const task = { id: 'a', repo: 'r', startedAt: 1, background: true };
+    const validBudget = budget();
+    const raw = JSON.stringify({
+      budget: validBudget, activeTasks: [null, task, { ...task, background: 1 }],
+      rounds: { r: 2, bad: '3', overflow: 'overflow', ['__proto__']: 4 },
+    }).replace('"overflow":"overflow"', '"overflow":1e999');
+    fs.writeFileSync(p, raw);
+    assert.deepEqual(loadState(p), {
+      budget: validBudget, activeTasks: [task], rounds: { r: 2, ['__proto__']: 4 },
+    });
+  } finally { cleanup(d); }
+});
+
+test('loadState descarta un presupuesto corrupto y conserva las demás secciones válidas', () => {
+  const d = tmp();
+  try {
+    const p = path.join(d, 's.json');
+    const task = { id: 'a', repo: 'r', startedAt: 1, background: true };
+    fs.writeFileSync(p, JSON.stringify({
+      budget: budget({ expiresAt: '15400' }), activeTasks: [task], rounds: { r: 2 },
+    }));
+    assert.deepEqual(loadState(p), { budget: null, activeTasks: [task], rounds: { r: 2 } });
+  } finally { cleanup(d); }
+});
+
+test('saveState rechaza estados inválidos sin tocar el archivo existente', () => {
+  const d = tmp();
+  try {
+    const p = path.join(d, 's.json');
+    const valid = { ...emptyState(), budget: budget(), rounds: { r: 2 } };
+    saveState(p, valid);
+    const original = fs.readFileSync(p);
+    for (const invalid of [
+      null, [],
+      { ...valid, budget: budget({ codexPctLimit: Infinity }) },
+      { ...valid, budget: budget({ startCodexUsedPct: '10' }) },
+      { ...valid, budget: budget({ sessionId: 1 }) },
+      { ...valid, activeTasks: {} },
+      { ...valid, activeTasks: [null] },
+      { ...valid, rounds: [] },
+      { ...valid, rounds: { r: NaN } },
+      { ...valid, rounds: { [Symbol('r')]: 2 } },
+    ]) {
+      assert.throws(() => saveState(p, invalid), { name: 'TypeError', message: /estado.*inválid/i });
+      assert.deepEqual(fs.readFileSync(p), original);
+      assert.deepEqual(fs.readdirSync(d), ['s.json']);
+    }
+  } finally { cleanup(d); }
+});
+
 test('saveState no deja temporales', () => {
   const d = tmp();
   try {
@@ -86,6 +140,13 @@ test('guardados casi simultáneos no corrompen el archivo', async () => {
 test('presupuesto activo en su sesión y ventana', () => {
   const s = { ...emptyState(), budget: budget() };
   assert.equal(budgetActive(s, 's1', 1500), true);
+});
+
+test('presupuesto inactivo si nowSec no es un número finito', () => {
+  const s = { ...emptyState(), budget: budget() };
+  for (const nowSec of [NaN, Infinity, -Infinity, '1500', null, undefined]) {
+    assert.equal(budgetActive(s, 's1', nowSec), false, String(nowSec));
+  }
 });
 
 test('sin presupuesto no está activo', () => {
