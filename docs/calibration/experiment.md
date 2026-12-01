@@ -43,7 +43,7 @@ Se registran en una copia de `results-template.csv`, una fila por tarea y varian
 | Defectos confirmados que aportó la revisión cruzada | `defectos_revision` |
 | Delegaciones por iniciativa de Claude | `delegaciones_por_iniciativa_de_claude` |
 
-Además se anotan `tarea`, `variante`, `agente`, `modelo` y `esfuerzo`. La cuota se mide con `node ~/.claude/hooks/agent-quota.mjs --json`, con las precauciones del protocolo: el dato de Codex solo se actualiza cuando Codex corre, y la resolución es entera, por lo que conviene sumar varias ejecuciones.
+Además se anotan `tarea`, `variante`, `agente`, `modelo` y `esfuerzo`. La cuota se mide con `node ~/.claude/claude-codex-delegation/agent-quota.mjs --json` (con `--claude-5h/--claude-7d` de `get_usage`), con las precauciones del protocolo: el dato de Codex solo se actualiza cuando Codex corre, y la resolución es entera, por lo que conviene sumar varias ejecuciones.
 
 ## Criterio de adopción
 

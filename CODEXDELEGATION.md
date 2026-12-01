@@ -1,6 +1,6 @@
 # Delegación Claude a Codex
 
-Reglas de obligado cumplimiento. Un hook `PreToolUse` (matcher `Bash`) vigila toda llamada a `codex-companion` o `codex`; si te pide confirmación o bloquea, obedece. No intentes esquivarlo.
+Reglas de obligado cumplimiento. Un hook `PreToolUse` (matchers `Bash|Write|Edit`) vigila toda llamada a `codex-companion` o `codex` y protege `delegation-state.json`; si te pide confirmación o bloquea, obedece. No intentes esquivarlo.
 
 ## Cuándo delegar
 
@@ -12,10 +12,11 @@ Reglas de obligado cumplimiento. Un hook `PreToolUse` (matcher `Bash`) vigila to
 
 ## Antes de delegar
 
-1. Ejecuta `node ~/.claude/hooks/agent-quota.mjs --json`.
-2. Lee `recommendation` y la cuota efectiva de cada agente.
-3. Dile a la persona usuaria la edad del dato (cuándo se midió).
-4. Si el dato está caducado o falta, dilo expresamente. No lo presentes como cifra firme.
+1. Obtén tu cuota de Claude con la herramienta de la aplicación `mcp__ccd_session_mgmt__get_usage` (ventana de 5 horas y semanal: `percentUsed` y `resetsAt` en ISO). Si la herramienta no está disponible, pide a la persona usuaria los dos porcentajes y sus horas de reinicio. Nunca inventes valores.
+2. Ejecuta `node ~/.claude/claude-codex-delegation/agent-quota.mjs --json --claude-5h <pct> --claude-5h-resets <epochSec> --claude-7d <pct> --claude-7d-resets <epochSec>`. Convierte el `resetsAt` ISO a segundos Unix. Sin esas opciones el script informa de Claude como "sin dato".
+3. Lee `recommendation` y la cuota efectiva de cada agente.
+4. Dile a la persona usuaria la edad del dato (cuándo se midió).
+5. Si el dato está caducado o falta, dilo expresamente. No lo presentes como cifra firme.
 
 Umbrales (valores iniciales, sin medir), sobre la cuota efectiva:
 
@@ -27,7 +28,7 @@ Umbrales (valores iniciales, sin medir), sobre la cuota efectiva:
 
 - Por encima del 30 %: nivel por defecto (Sonnet; Sol `medium`). Por debajo: un nivel menos y alcance reducido.
 - Permitido sin permiso: Sol `high`, Opus, Sonnet `high`. Haiku solo para tareas mecánicas.
-- Configuraciones restringidas: nunca las propongas ni recomiendes por tu cuenta, tampoco con cuota alta. Si la cuota efectiva del destino supera el 50 %, el script solo indica que son posibles; eso no concede nada. Su uso exige siempre indicación explícita de la persona usuaria o un permiso solicitado y concedido (ver Configuraciones restringidas).
+- Configuraciones restringidas: puedes sugerirlas con justificación escrita, también con cuota alta; nunca las uses sin instrucción explícita de la persona usuaria o un permiso solicitado y concedido. Si la cuota efectiva del destino supera el 50 %, el script solo indica que son posibles y exigen permiso (nunca las recomienda solo); el 50 % no concede nada ni autoriza su uso (ver Configuraciones restringidas).
 - Elige siempre el modelo y esfuerzo más baratos que basten para el rol.
 
 ## Enrutamiento
@@ -49,8 +50,8 @@ Propuesta inicial por validar.
 | `gpt-6.2-astra` con cualquier esfuerzo; cualquier modelo con esfuerzo `xhigh`, `max` o `ultra` | `gpt-6.2-sol` con esfuerzo `low`, `medium` o `high` |
 
 - Niveles declarados por Codex: `low`, `medium`, `high`, `xhigh`, `max`, `ultra`. Que `xhigh` sea restringido es decisión de la especificación.
-- Nunca uses una configuración restringida sin indicación explícita de la persona usuaria o sin permiso explícito solicitado por ti y concedido.
-- La petición de permiso incluye:
+- Puedes sugerir una configuración restringida si lo justificas por escrito. Nunca la uses sin indicación explícita de la persona usuaria o sin permiso explícito solicitado por ti y concedido.
+- La sugerencia y la petición de permiso llevan la misma justificación escrita:
   1. La tarea.
   2. Por qué el nivel por defecto no basta.
   3. La configuración propuesta.

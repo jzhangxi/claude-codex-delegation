@@ -44,16 +44,31 @@ test('contiene los umbrales de cuota', () => {
 test('declara delegation-state.json fuera de alcance y la ruta del script de cuota', () => {
   assert.ok(texto.includes('delegation-state.json'));
   assert.match(texto, /nunca[^\n]*delegation-state\.json|delegation-state\.json[^\n]*nunca/i);
-  assert.ok(texto.includes('~/.claude/hooks/agent-quota.mjs --json'));
+  assert.ok(texto.includes('node ~/.claude/claude-codex-delegation/agent-quota.mjs --json'));
+  assert.ok(texto.includes('claude-codex-delegation/agent-quota.mjs'));
+  assert.ok(!texto.includes('hooks/agent-quota.mjs'), 'ruta antigua');
 });
 
-test('el 50 % no concede nada: la línea exige nunca y permiso o instrucción', () => {
+test('el 50 % no concede nada: el uso exige instrucción o permiso concedido', () => {
   const lineas = texto.split(/\r?\n/).filter((l) => l.includes('50 %'));
   assert.ok(lineas.length > 0, 'falta línea con 50 %');
   for (const l of lineas) {
-    assert.match(l, /nunca/i, `sin "nunca": ${l}`);
-    assert.match(l, /permiso|instrucci|indicaci/i, `sin permiso/instrucción: ${l}`);
+    assert.match(l, /no concede nada/i, `sin "no concede nada": ${l}`);
+    assert.match(l, /instrucci|indicaci/i, `sin instrucción explícita: ${l}`);
+    assert.match(l, /permiso/i, `sin permiso: ${l}`);
     assert.doesNotMatch(l, /solo es posible si/i, `puerta de cuota inventada: ${l}`);
+  }
+});
+
+test('Claude puede sugerir restringidas con justificación escrita, nunca usarlas sin permiso', () => {
+  assert.match(texto, /sugerir[^\n]*justific|justific[^\n]*sugerir/i);
+  assert.match(texto, /nunca[^\n]*(usar|uses)[^\n]*(instrucci|permiso)/i);
+  assert.doesNotMatch(texto, /nunca las propongas/i);
+});
+
+test('la cuota de Claude llega por get_usage y flags del script', () => {
+  for (const v of ['get_usage', '--claude-5h', '--claude-7d', 'sin dato']) {
+    assert.ok(texto.includes(v), `falta ${v}`);
   }
 });
 

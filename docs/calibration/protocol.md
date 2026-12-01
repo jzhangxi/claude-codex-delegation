@@ -26,9 +26,9 @@ Se ejecuta **una tarea pequeña y fija por nivel permitido**. Los niveles restri
 ## Procedimiento por ejecución
 
 1. **Refrescar el dato de Codex.** El dato de cuota de Codex solo se actualiza cuando Codex se ejecuta (se lee del último evento `token_count` de `~/.codex/sessions/**/rollout-*.jsonl`). Haz una llamada breve a Codex antes de medir, o anota que el dato es antiguo.
-2. **Cuota antes.** Ejecutar `node ~/.claude/hooks/agent-quota.mjs --json`. Anotar el porcentaje de Codex y de Claude y la antigüedad del dato. Si el dato es antiguo, déjalo escrito en el registro.
+2. **Cuota antes.** Ejecutar `node ~/.claude/claude-codex-delegation/agent-quota.mjs --json` con las opciones `--claude-5h/--claude-7d` tomadas de `get_usage`. Anotar el porcentaje de Codex y de Claude y la antigüedad del dato. Si el dato es antiguo, déjalo escrito en el registro.
 3. **Ejecutar** la tarea fija con el nivel a medir. Cronometrar el tiempo hasta aceptación (`tiempo_min`).
-4. **Cuota después.** Repetir `node ~/.claude/hooks/agent-quota.mjs --json` justo al terminar, con el mismo cuidado sobre la antigüedad del dato.
+4. **Cuota después.** Repetir `node ~/.claude/claude-codex-delegation/agent-quota.mjs --json` con las opciones `--claude-5h/--claude-7d` tomadas de `get_usage` justo al terminar, con el mismo cuidado sobre la antigüedad del dato.
 5. **Tokens.** Tomar los tokens de Codex de los registros de sesión (`~/.codex/sessions/**/rollout-*.jsonl`) y los de Claude de sus registros de sesión (o `ccusage`).
 6. Anotar la fila en el CSV: agente, modelo, esfuerzo, tiempo, tokens, cuota antes y después, rondas.
 

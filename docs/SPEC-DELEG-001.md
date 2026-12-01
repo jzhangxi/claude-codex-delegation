@@ -5,7 +5,7 @@
 | Campo | Valor |
 |---|---|
 | Identificador | SPEC-DELEG-001 |
-| Versión | 3.0 |
+| Versión | 3.1 |
 | Estado | Propuesta para aprobación formal |
 | Fecha | 2026-11-30 |
 | Propietaria | Persona usuaria (única aprobadora) |
@@ -21,6 +21,7 @@ Historial de cambios:
 | 2.0 | Repositorio aparte, `CODEXDELEGATION.md` por `@`, instalador `npx`, script en Node, hook de freno. |
 | 2.x | Configuraciones restringidas de Codex; bucles de revisión; presupuesto de delegación; se excluye el esfuerzo de la sesión de Claude. |
 | 3.0 | Formalización: requisitos numerados, interfaces, criterios de aceptación, riesgos, fases y trazabilidad. |
+| 3.1 | Enmienda tras M0 y tras las decisiones de la persona usuaria: cuota de Claude por get_usage (sin statusline ni snapshot), Claude puede sugerir configuraciones restringidas con justificación, instalación en ~/.claude/claude-codex-delegation/. |
 
 ## 2. Propósito y alcance
 
@@ -42,7 +43,7 @@ Historial de cambios:
 |---|---|
 | Cuota | Porcentaje usado de las ventanas de 5 h y 7 días de una suscripción. |
 | Cuota efectiva | El menor porcentaje restante entre las ventanas disponibles de un agente. |
-| Snapshot | Archivo `quota-snapshot.json` con la última cuota de Claude Code. |
+| Snapshot | Descartado en 3.1 (sin efecto): la cuota de Claude llega por `get_usage` y se pasa al script como opciones. |
 | Delegación larga | Llamada `rescue` (o `codex exec`/`resume`) que ejecuta o investiga; no incluye `review`, `adversarial-review`, `status`, `result` ni `cancel`. |
 | Configuración restringida | Astra con cualquier esfuerzo, o cualquier modelo de Codex con esfuerzo `xhigh`, `max` o `ultra`. |
 | Ronda | Una pasada de revisión, de corrección o de comprobación de bloqueantes. |
@@ -68,7 +69,7 @@ Prioridad: **D** = debe, **R** = debería. La columna V indica cómo se verifica
 | RF-01 | El sistema debe mostrar, para Claude Code y Codex, porcentaje usado y restante en las ventanas de 5 h y 7 días, hora de reinicio y antigüedad del dato. | D | CA-01, CA-02 |
 | RF-02 | El sistema debe tratar como reiniciada y caducada una ventana cuyo `resets_at` ya pasó, y no mostrar su valor anterior como actual. | D | CA-03 |
 | RF-03 | El sistema debe calcular la cuota efectiva y emitir una recomendación de ruta y tamaño de modelo según los umbrales de la sección 8.3. | D | CA-04 |
-| RF-04 | La recomendación no debe proponer nunca de forma automática una configuración restringida; con cuota por encima del 50 % solo debe indicar que es posible y que exige permiso. | D | CA-05 |
+| RF-04 | El script de cuota no debe recomendar nunca de forma automática una configuración restringida; con cuota por encima del 50 % solo indica que es posible y que exige permiso. Claude puede sugerirla con justificación escrita, y solo puede usarla con instrucción o permiso explícitos de la persona usuaria. | D | CA-05 |
 | RF-05 | Si falta el dato de un agente o está caducado, la recomendación debe avisarlo y no proponer ese agente como destino sin la advertencia. | D | CA-06 |
 | RF-06 | El hook debe pedir confirmación a la persona usuaria antes de cada delegación larga cuando no haya presupuesto vigente. | D | CA-07 |
 | RF-07 | El hook debe pedir confirmación siempre ante una configuración restringida, con o sin presupuesto, exigiendo justificación y máximo de rondas. | D | CA-08 |
@@ -79,13 +80,13 @@ Prioridad: **D** = debe, **R** = debería. La columna V indica cómo se verifica
 | RF-12 | Un presupuesto debe caducar con la sesión de Claude o a las 4 horas, lo que ocurra antes, y no debe renovarse solo. | D | CA-13 |
 | RF-13 | Al agotarse cualquier límite del presupuesto, el hook debe volver a pedir confirmación. | D | CA-14 |
 | RF-14 | Ante un fallo propio del hook (lectura de cuota o de estado), debe permitir la llamada con aviso, salvo que sea una configuración restringida, en cuyo caso debe pedir confirmación. | D | CA-15 |
-| RF-15 | El statusline debe guardar la cuota de Claude en `quota-snapshot.json` mediante reescritura atómica y encadenar el statusline existente si lo hay. | D | CA-16 |
+| RF-15 | Sin efecto (statusline descartado tras M0: la aplicación de escritorio no lo ejecuta). | D | CA-16 |
 | RF-16 | El instalador debe mostrar cada cambio en `CLAUDE.md` y `settings.json` y pedir confirmación antes de escribir; debe crear copia de seguridad y ser idempotente. | D | CA-17 |
 | RF-17 | El instalador debe admitir `--dry-run` y `--uninstall`. | D | CA-18 |
 | RF-18 | El instalador debe comprobar `~/.codex/config.toml` y avisar si el esfuerzo por defecto es restringido, sin modificarlo. | D | CA-19 |
 | RF-19 | `CODEXDELEGATION.md` debe contener enrutamiento, umbrales, configuraciones restringidas, reglas de rondas y plantilla de traspaso, y debe cargarse desde `CLAUDE.md` con `@`. | D | CA-20 |
 | RF-20 | El sistema debe incluir un protocolo y una plantilla de registro para calibrar costes y para el experimento de validación. | D | CA-21 |
-| RF-21 | El script de cuota debería admitir un parámetro manual (`--claude-used`) si Claude no entrega `rate_limits`. | R | CA-22 |
+| RF-21 | El script de cuota debe admitir las opciones `--claude-5h`, `--claude-5h-resets`, `--claude-7d` y `--claude-7d-resets`, con los datos de `get_usage` que pasa Claude. | D | CA-22 |
 | RF-22 | El script debería informar el ritmo (`pace`): porcentaje usado menos porcentaje de ventana transcurrido. | R | CA-23 |
 
 ## 6. Requisitos no funcionales
@@ -93,7 +94,7 @@ Prioridad: **D** = debe, **R** = debería. La columna V indica cómo se verifica
 | ID | Requisito |
 |---|---|
 | RNF-01 | Todo el código en Node.js (`.mjs`) sin dependencias externas, compatible con la versión 24.15.0 instalada. |
-| RNF-02 | El statusline debe ejecutarse en menos de 150 ms por refresco en el equipo de la persona usuaria. |
+| RNF-02 | Sin efecto (statusline descartado tras M0). |
 | RNF-03 | El hook debe ejecutarse en menos de 300 ms por llamada de Bash y no debe afectar a los comandos que no tengan relación con Codex. |
 | RNF-04 | Ninguna pieza modifica `settings.json` ni `CLAUDE.md` sin confirmación explícita. |
 | RNF-05 | Las piezas instaladas no dependen de la unidad `S:` ni de un clon del repositorio. |
@@ -110,18 +111,16 @@ REPO claude-codex-delegation (GitHub, versionado con etiquetas)
 ├─ CODEXDELEGATION.md        reglas, prohibiciones, plantilla de traspaso
 ├─ bin/install.mjs           entrada de npx
 ├─ hooks/
-│  ├─ quota-statusline.mjs   guarda la cuota de Claude en un snapshot
-│  └─ delegation-guard.mjs   hook de freno (PreToolUse sobre Bash)
+│  └─ delegation-guard.mjs   hook de freno (PreToolUse sobre Bash, Write y Edit)
+├─ lib/                      módulos compartidos
 ├─ agent-quota.mjs           CLI de cuota de ambos agentes
 └─ docs/                     esta especificación, plantilla del experimento
 
 PC DE LA PERSONA USUARIA (instalado, con confirmación)
 ~/.claude/CODEXDELEGATION.md        copia del archivo de reglas
 ~/.claude/CLAUDE.md                 + línea  @CODEXDELEGATION.md
-~/.claude/hooks/quota-statusline.mjs
-~/.claude/hooks/delegation-guard.mjs
-~/.claude/settings.json             + statusLine y hook PreToolUse
-~/.claude/quota-snapshot.json       generado por el statusline
+~/.claude/claude-codex-delegation/  hooks/, lib/ y agent-quota.mjs (carpeta de instalación)
+~/.claude/settings.json             + hook PreToolUse
 ~/.claude/delegation-state.json     generado por el hook y el comando de presupuesto
 ~/.codex/sessions/**/*.jsonl        los escribe Codex; solo se leen
 ```
@@ -130,7 +129,7 @@ PC DE LA PERSONA USUARIA (instalado, con confirmación)
 
 ### 7.2 Flujo de una delegación
 
-1. Claude ejecuta `agent-quota.mjs --json`.
+1. Claude obtiene su cuota con `get_usage` y ejecuta `node ~/.claude/claude-codex-delegation/agent-quota.mjs --json` con `--claude-5h/--claude-7d`.
 2. Aplica enrutamiento y umbrales de `CODEXDELEGATION.md`.
 3. Lanza `/codex:rescue` con `--model` y `--effort` explícitos.
 4. El hook inspecciona el comando: permite, pide confirmación o bloquea.
@@ -143,7 +142,7 @@ PC DE LA PERSONA USUARIA (instalado, con confirmación)
 | Agente | Fuente | Estado de verificación |
 |---|---|---|
 | Codex | Último evento `token_count` con `rate_limits` en `~/.codex/sessions/**/rollout-*.jsonl`: `primary` (300 min) y `secondary` (10080 min), con `used_percent` y `resets_at` | Verificado en local el 2026-11-30 (5 % y 23 %, plan Plus) |
-| Claude Code | JSON de statusline por stdin: `rate_limits.five_hour` y `rate_limits.seven_day`, con `used_percentage` y `resets_at` | Documentación oficial; **no verificado** en esta instalación |
+| Claude Code | Herramienta de la aplicación `mcp__ccd_session_mgmt__get_usage` (ventana de 5 horas y semanal, `percentUsed` y `resetsAt` en ISO), que Claude pasa al script con `--claude-5h/--claude-7d` (y `--claude-5h-resets/--claude-7d-resets` en segundos Unix). Sin esas opciones, "sin dato" | El statusline no lo ejecuta la aplicación de escritorio (verificado en M0); `get_usage` verificado en M0 |
 
 Condiciones del dato de Claude: solo suscripciones Pro, Max y Ultra; aparece tras la primera respuesta de la API; cada ventana puede faltar. Sin sesión activa, el dato de cada agente es el de su última actividad.
 
@@ -171,7 +170,7 @@ Los umbrales son valores iniciales no medidos (30 % y 15 % propuestos por Codex;
 
 ### 8.4 Hook de freno
 
-Hook `PreToolUse`, matcher `Bash`. Actúa solo si el comando contiene `codex-companion` o una llamada directa a `codex` (`exec`, `resume`); el resto pasa sin tocarse. Respuestas: permitir, pedir confirmación, bloquear. Las reglas se evalúan en este orden y gana la primera que aplica:
+Hook `PreToolUse`, matchers `Bash|Write|Edit` (necesarios para CA-12). Actúa solo si el comando contiene `codex-companion` o una llamada directa a `codex` (`exec`, `resume`); el resto pasa sin tocarse. Respuestas: permitir, pedir confirmación, bloquear. Las reglas se evalúan en este orden y gana la primera que aplica:
 
 | Orden | Condición | Respuesta |
 |---|---|---|
@@ -225,7 +224,7 @@ Coste de una tarea: suma por ronda del coste del autor y del revisor. Reglas:
 
 ### 8.8 Instalador
 
-Comando previsto: `npx.cmd -y github:<usuario>/claude-codex-delegation#v1.0.0`. Pasos: copiar reglas y hooks a `~/.claude/`; mostrar el cambio en `CLAUDE.md` (`@CODEXDELEGATION.md`) y en `settings.json` (`statusLine` y hook `PreToolUse`) y pedir confirmación; copia de seguridad; idempotencia; `--dry-run`; `--uninstall`; aviso (sin modificar) si `config.toml` tiene esfuerzo restringido por defecto. Con npm 12 o posterior puede aparecer `EALLOWGIT`; se documenta `--allow-git=root`.
+Comando previsto: `npx.cmd -y github:<usuario>/claude-codex-delegation#v1.0.0`. Pasos: copiar reglas a `~/.claude/` y hooks, módulos y script a `~/.claude/claude-codex-delegation/`; mostrar el cambio en `CLAUDE.md` (`@CODEXDELEGATION.md`) y en `settings.json` (hook `PreToolUse`) y pedir confirmación; copia de seguridad; idempotencia; `--dry-run`; `--uninstall`; aviso (sin modificar) si `config.toml` tiene esfuerzo restringido por defecto. Con npm 12 o posterior puede aparecer `EALLOWGIT`; se documenta `--allow-git=root`.
 
 ## 9. Interfaces
 
@@ -235,7 +234,7 @@ Comando previsto: `npx.cmd -y github:<usuario>/claude-codex-delegation#v1.0.0`. 
 |---|---|
 | (sin opciones) | Informe legible por pantalla. |
 | `--json` | Salida JSON (esquema abajo). |
-| `--claude-used <n>` | Porcentaje de Claude indicado a mano si no hay snapshot. |
+| `--claude-5h <pct>`, `--claude-5h-resets <epochSec>`, `--claude-7d <pct>`, `--claude-7d-resets <epochSec>` | Cuota de Claude según `get_usage`; sin ellas, Claude figura como "sin dato". |
 
 Esquema JSON propuesto (el formato exacto lo fija quien construya):
 
@@ -243,7 +242,7 @@ Esquema JSON propuesto (el formato exacto lo fija quien construya):
 {
   "generatedAt": "2026-11-30T21:00:00Z",
   "agents": {
-    "claude": { "available": true, "ageSeconds": 40,
+    "claude": { "available": true, "source": "reported", "ageSeconds": 40,
       "fiveHour": { "usedPct": 23.5, "resetsAt": 1738425600, "expired": false, "pace": 4.1 },
       "sevenDay": { "usedPct": 41.2, "resetsAt": 1738857600, "expired": false, "pace": -2.0 },
       "effectiveRemainingPct": 58.8 },
@@ -259,7 +258,7 @@ Esquema JSON propuesto (el formato exacto lo fija quien construya):
 
 ### 9.2 Archivos de estado
 
-- `quota-snapshot.json`: `{ "writtenAt": <epoch>, "rate_limits": { ... } }`. Con varias sesiones de Claude gana la última escritura.
+- `quota-snapshot.json`: descartado en 3.1 (sin efecto).
 - `delegation-state.json`: presupuesto vigente (límites, consumo, caducidad), tareas activas y contador de rondas por tarea y repositorio.
 
 ### 9.3 Hook (a verificar en M0)
@@ -271,10 +270,10 @@ Entrada por stdin: JSON con la herramienta y el comando de Bash. Salida: JSON co
 | ID | Criterio |
 |---|---|
 | CA-01 | `agent-quota.mjs` muestra para Codex los dos porcentajes y los reinicios, y coinciden con el último evento del registro. |
-| CA-02 | Con snapshot de Claude presente, muestra los dos porcentajes de Claude con su antigüedad. |
+| CA-02 | Con `--claude-5h` y `--claude-7d` presentes, muestra los dos porcentajes de Claude con su antigüedad. |
 | CA-03 | Con un `resets_at` en el pasado, la ventana aparece como reiniciada y caducada. |
 | CA-04 | Con cuotas de prueba por encima y por debajo de 30 % y 15 %, la recomendación cambia como indica 8.3. |
-| CA-05 | Ninguna recomendación contiene Astra ni esfuerzo restringido como destino automático. |
+| CA-05 | El script no emite Astra ni esfuerzo restringido como destino automático; las reglas permiten a Claude sugerirlos con justificación, nunca usarlos sin permiso. |
 | CA-06 | Sin dato de un agente o con dato caducado, la salida lo advierte. |
 | CA-07 | Sin presupuesto, una delegación larga produce una petición de confirmación visible. |
 | CA-08 | Con `--effort ultra`, `max` o `xhigh`, o con Astra, hay petición de confirmación aunque exista presupuesto. |
@@ -284,16 +283,16 @@ Entrada por stdin: JSON con la herramienta y el comando de Bash. Salida: JSON co
 | CA-12 | Claude no puede crear ni ampliar un presupuesto: el comando solo se ejecuta por la persona usuaria y el hook ignora presupuestos con origen no válido. |
 | CA-13 | Un presupuesto con más de 4 horas o de otra sesión deja de aplicar. |
 | CA-14 | Al alcanzar el número de delegaciones o la cuota consumida del presupuesto, la siguiente pide confirmación. |
-| CA-15 | Con `quota-snapshot.json` ilegible, una llamada normal pasa con aviso y una restringida pide confirmación. |
-| CA-16 | El snapshot se escribe de forma atómica y el statusline anterior sigue mostrándose. |
+| CA-15 | Sin efecto (snapshot descartado tras M0). |
+| CA-16 | Sin efecto (statusline descartado tras M0). |
 | CA-17 | Ejecutar el instalador dos veces no duplica líneas ni hooks; cada cambio se confirma antes de escribirse; existe copia de seguridad. |
 | CA-18 | `--dry-run` no modifica ningún archivo; `--uninstall` restaura el estado previo. |
 | CA-19 | Con `config.toml` en `xhigh`, el instalador avisa y no lo modifica. |
 | CA-20 | Una sesión nueva de Claude carga `CODEXDELEGATION.md` (comprobable pidiendo sus reglas). |
 | CA-21 | Existen el protocolo de calibración y la plantilla de registro. |
-| CA-22 | Con `--claude-used 40` y sin snapshot, el informe incluye a Claude con ese valor marcado como manual. |
+| CA-22 | Con `--claude-5h 40` y sin más datos de Claude, el informe incluye a Claude con ese valor marcado como reportado. |
 | CA-23 | El ritmo se calcula con `resets_at` y la duración de la ventana. |
-| CA-24 | El statusline y el hook cumplen los tiempos de RNF-02 y RNF-03 en el equipo de la persona usuaria. |
+| CA-24 | El hook cumple el tiempo de RNF-03 en el equipo de la persona usuaria. |
 
 ## 11. Calibración y experimento de validación
 
@@ -305,7 +304,7 @@ Entrada por stdin: JSON con la herramienta y el comando de Bash. Salida: JSON co
 
 | ID | Riesgo | Mitigación |
 |---|---|---|
-| R-01 | Claude Code no entrega `rate_limits` en esta instalación. | Verificación en M0; el script funciona solo con Codex y admite `--claude-used`. |
+| R-01 | El statusline no está disponible en la aplicación de escritorio y Claude Code no entrega `rate_limits` allí. | Cuota de Claude por `get_usage` (verificado en M0); si la herramienta falta, Claude pide los datos a la persona usuaria; el script funciona solo con Codex. |
 | R-02 | El hook no recibe el comando completo o la petición de permiso no se ve como se espera. | Verificación en M0 antes de construir el resto. |
 | R-03 | Claude delega con más frecuencia de la esperada (el subagente de rescate delega "de forma proactiva"). | Confirmación por defecto, presupuesto limitado y medición en el experimento. |
 | R-04 | Resolución baja del porcentaje de cuota de Codex. | Se usan tres límites a la vez en el presupuesto. |
@@ -332,8 +331,8 @@ Pendiente de verificar: ejecución real del plugin bajo Windows sobre `S:`; visi
 
 | Fase | Contenido | Condición de salida |
 |---|---|---|
-| M0 Verificación | Comprobar `rate_limits` del statusline, comando completo en el hook y forma de la petición de permiso. | Resultados registrados; si `rate_limits` no llega, se detiene antes de editar `settings.json` y decide la persona usuaria. |
-| M1 Cuota | `agent-quota.mjs` y `quota-statusline.mjs` | CA-01 a CA-06, CA-16, CA-22, CA-23 |
+| M0 Verificación | Comprobar la fuente de cuota de Claude (`get_usage`; el statusline no corre en escritorio), comando completo en el hook y forma de la petición de permiso. | Resultados registrados (ver `m0-verification.md`). |
+| M1 Cuota | `agent-quota.mjs` con las opciones `--claude-5h/--claude-7d` | CA-01 a CA-06, CA-22, CA-23 |
 | M2 Freno | `delegation-guard.mjs`, presupuesto y contador de rondas | CA-07 a CA-15, CA-24 |
 | M3 Instalador y reglas | `install.mjs`, `CODEXDELEGATION.md`, enlace desde `agent-setup` | CA-17 a CA-20 |
 | M4 Calibración | Protocolo, plantilla y calibración | CA-21; luego experimento a decisión de la persona usuaria |
