@@ -64,7 +64,7 @@ export function handle(inputJson, deps = {}) {
   let commands = [];
   let defaults = null;
   let decision = 'allow';
-  const reasons = [];
+  const reasons = new Set();
   const warnings = new Set();
   try {
     let input;
@@ -78,14 +78,15 @@ export function handle(inputJson, deps = {}) {
     const command = typeof ti.command === 'string' ? ti.command : undefined;
 
     if (protectsState(command, toolName, ti.file_path)) {
-      return decisionOut('ask', 'Claude intenta tocar el presupuesto o el estado de delegación '
+      decision = 'ask';
+      reasons.add('Claude intenta tocar el presupuesto o el estado de delegación '
         + '(delegation-state.json). Solo la persona usuaria puede conceder o cambiar el presupuesto; '
         + 'confirma solo si lo has pedido tú.');
     }
-    if (toolName !== 'Bash') return EMPTY;
-
-    commands = parseAllCodexCommands(command);
-    if (!commands.length) return EMPTY;
+    if (toolName === 'Bash') commands = parseAllCodexCommands(command);
+    if (!commands.length) {
+      return decision === 'allow' ? EMPTY : decisionOut(decision, [...reasons].join(' '));
+    }
 
     const quotaFn = deps.readCodexQuota ?? readCodexQuota;
     const defaultsFn = deps.readCodexDefaults ?? readCodexDefaults;
@@ -111,7 +112,7 @@ export function handle(inputJson, deps = {}) {
       });
       nextState = result.nextState;
       if (SEVERITY[result.decision] > SEVERITY[decision]) decision = result.decision;
-      if (result.reason) reasons.push(result.reason);
+      if (result.reason) reasons.add(result.reason);
       for (const warning of result.warnings) warnings.add(warning);
     }
 
@@ -131,21 +132,21 @@ export function handle(inputJson, deps = {}) {
       const note = 'No se pudo guardar el estado de delegación; los contadores no se actualizaron.';
       if (budgetActive(state, sessionId, nowSec) && commands.some((parsed) => parsed.long)) {
         decision = 'ask';
-        reasons.push('No se pudo guardar el consumo del presupuesto. Pide confirmación a la persona usuaria.');
+        reasons.add('No se pudo guardar el consumo del presupuesto. Pide confirmación a la persona usuaria.');
       } else if (decision === 'ask') {
-        reasons.push(note);
+        reasons.add(note);
       } else {
         warnings.add(note);
       }
     }
     const additionalContext = [...warnings].join(' ');
-    if (decision !== 'allow') return decisionOut(decision, reasons.join(' '), additionalContext || undefined);
+    if (decision !== 'allow') return decisionOut(decision, [...reasons].join(' '), additionalContext || undefined);
     if (additionalContext) return contextOut(additionalContext);
     return EMPTY;
   } catch {
     // Si ya hay un ask/deny calculado, se conserva.
     if (decision !== 'allow') {
-      return decisionOut(decision, reasons.join(' '), [...warnings].join(' ') || undefined);
+      return decisionOut(decision, [...reasons].join(' '), [...warnings].join(' ') || undefined);
     }
     // Regla 8: fallo del hook.
     try {
