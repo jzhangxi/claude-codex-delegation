@@ -37,13 +37,15 @@ test('CA-18: conserva los contenedores existentes y retira los creados por el pl
   ]) {
     const first = planSettingsChange(settings, files);
     const second = planSettingsChange(first.next, files);
-    assert.deepEqual(removeInstalled(second.next), settings);
+    assert.deepEqual(removeInstalled(second.next, files), settings);
   }
-  assert.deepEqual(removeInstalled({ hooks: { PreToolUse: [installed] } }),
+  assert.deepEqual(removeInstalled({ hooks: { PreToolUse: [installed] } }, files),
     { hooks: { PreToolUse: [] } });
   const similar = { matcher: 'Bash', hooks: [{ type: 'command', command: `echo "${files.guard}"` }] };
-  assert.deepEqual(removeInstalled({ hooks: { PreToolUse: [similar, installed, rtk] } }),
-    { hooks: { PreToolUse: [similar, rtk] } });
+  const foreign = { hooks: [{ type: 'command', command: installed.hooks[0].command.replace('Mi home', 'Otro home') }] };
+  const grouped = { ...installed, hooks: [...rtk.hooks, ...installed.hooks] };
+  assert.deepEqual(removeInstalled({ hooks: { PreToolUse: [similar, foreign, grouped] } }, files),
+    { hooks: { PreToolUse: [similar, foreign, { ...grouped, hooks: rtk.hooks }] } });
 });
 
 test('acepta texto de settings vacío o con BOM y rechaza JSON inválido', () => {

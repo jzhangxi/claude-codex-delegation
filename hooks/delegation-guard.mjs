@@ -5,10 +5,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate, protectsState } from '../lib/guard-rules.mjs';
 import { parseCodexCommand, isRestricted, readCodexDefaults } from '../lib/command-parse.mjs';
-import { loadState, saveState } from '../lib/state.mjs';
+import { emptyState, loadState, saveState } from '../lib/state.mjs';
+import { canonicalHome, inspectHomeFile } from '../lib/home-path.mjs';
 import { readCodexQuota } from '../lib/quota-codex.mjs';
 
 const EMPTY = { stdout: '' };
+const installDir = path.resolve(import.meta.dirname, '..');
+const claudeDir = path.dirname(installDir);
+const installedHome = path.basename(installDir) === 'claude-codex-delegation'
+  && path.basename(claudeDir) === '.claude' ? path.dirname(claudeDir) : null;
 
 const decisionOut = (decision, reason) => ({
   stdout: JSON.stringify({
@@ -55,7 +60,7 @@ export function handle(inputJson, deps = {}) {
     try { input = JSON.parse(inputJson); } catch { return EMPTY; }
     if (!input || typeof input !== 'object') return EMPTY;
 
-    const homeDir = deps.homeDir ?? process.env.CCD_HOME ?? os.homedir();
+    const homeDir = deps.homeDir ?? process.env.CCD_HOME ?? installedHome ?? os.homedir();
     const nowSec = deps.nowSec ?? Math.floor(Date.now() / 1000);
     const toolName = input.tool_name;
     const ti = input.tool_input ?? {};
@@ -73,12 +78,19 @@ export function handle(inputJson, deps = {}) {
 
     const quotaFn = deps.readCodexQuota ?? readCodexQuota;
     const defaultsFn = deps.readCodexDefaults ?? readCodexDefaults;
-    const statePath = path.join(homeDir, '.claude', 'delegation-state.json');
     const repoKey = findRepoKey(input.cwd);
     defaults = defaultsFn({ homeDir });
     let codexQuota = null;
     try { codexQuota = quotaFn({ homeDir, nowSec }); } catch { codexQuota = null; }
-    const state = loadState(statePath);
+    let statePath;
+    let state = emptyState();
+    try {
+      const home = canonicalHome(homeDir);
+      const target = path.join(home, '.claude', 'delegation-state.json');
+      inspectHomeFile(home, target);
+      statePath = { home, target };
+      state = loadState(target);
+    } catch { /* tratar el estado inaccesible como ausente */ }
     res = evaluate({
       parsed, codexQuota, state, sessionId: input.session_id, repoKey,
       toolUseId: input.tool_use_id, nowSec, defaults,
@@ -88,7 +100,13 @@ export function handle(inputJson, deps = {}) {
     // sin bloqueo). Riesgo aceptado y documentado; no se añade bloqueo.
     let saveFailed = false;
     if (res.decision !== 'deny' && JSON.stringify(res.nextState) !== JSON.stringify(state)) {
-      try { saveState(statePath, res.nextState); } catch { saveFailed = true; }
+      if (!statePath) saveFailed = true;
+      else {
+        try {
+          inspectHomeFile(statePath.home, statePath.target);
+          saveState(statePath.target, res.nextState);
+        } catch { saveFailed = true; }
+      }
     }
     const note = ' (No se pudo guardar el estado de delegación; los contadores no se actualizaron.)';
     if (res.decision === 'deny' || res.decision === 'ask') {

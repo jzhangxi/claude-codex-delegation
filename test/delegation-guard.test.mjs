@@ -123,6 +123,23 @@ test('presupuesto vigente: delegación larga allow vacía y delegationsUsed++', 
   assert.equal(saved.budget.delegationsUsed, 1);
 });
 
+test('un .claude enlazado no permite al hook leer ni escribir estado ajeno', () => {
+  const home = mkHome();
+  const outside = mkHome();
+  try {
+    writeState(outside, budgetState());
+    const before = fs.readFileSync(statePath(outside));
+    fs.symlinkSync(path.dirname(statePath(outside)), path.dirname(statePath(home)), 'junction');
+    const result = hso(run(home, bash(taskCmd())));
+    assert.equal(result.permissionDecision, 'ask');
+    assert.match(result.permissionDecisionReason, /presupuesto/i);
+    assert.deepEqual(fs.readFileSync(statePath(outside)), before);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 test('rondas en el tope: deny', () => {
   const home = mkHome();
   const st = budgetState();

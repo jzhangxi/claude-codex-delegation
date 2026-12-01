@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -109,6 +110,28 @@ test('saveState no deja temporales', () => {
     saveState(p, emptyState());
     saveState(p, emptyState());
     assert.deepEqual(fs.readdirSync(d), ['s.json']);
+  } finally { cleanup(d); }
+});
+
+test('saveState conserva un temporal preexistente y el destino ante una colisión', () => {
+  const d = tmp();
+  try {
+    const moduleUrl = new URL('../lib/state.mjs', import.meta.url).href;
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', [
+      'import assert from "node:assert/strict";',
+      'import fs from "node:fs";',
+      'import path from "node:path";',
+      'import { emptyState, saveState } from ' + JSON.stringify(moduleUrl) + ';',
+      'Date.now = () => 123;',
+      'const dest = path.resolve("s.json");',
+      'const temp = ".s.json." + process.pid + ".123.0.tmp";',
+      'fs.writeFileSync(dest, "estado previo");',
+      'fs.writeFileSync(temp, "temporal ajeno");',
+      'assert.throws(() => saveState(dest, emptyState()), { code: "EEXIST" });',
+      'assert.equal(fs.readFileSync(dest, "utf8"), "estado previo");',
+      'assert.equal(fs.readFileSync(temp, "utf8"), "temporal ajeno");',
+    ].join('\n')], { cwd: d, encoding: 'utf8' });
+    assert.equal(child.status, 0, child.stderr);
   } finally { cleanup(d); }
 });
 
