@@ -519,3 +519,71 @@ test('el subcomando budget ya no existe y no toca nada', async (t) => {
   assert.equal(help.code, 0);
   assert.doesNotMatch(help.stdout, /budget|presupuesto/i);
 });
+
+const retiredName = 'claude-codex-delegation/lib/budget-cmd.mjs';
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+
+async function installWithRetired(f, content = 'modulo retirado\n') {
+  f.seed();
+  assert.equal((await f.cli(['--yes'])).code, 0);
+  const manifestPath = join(f.installed, manifestName);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const file = join(f.installed, 'lib', 'budget-cmd.mjs');
+  writeFileSync(file, content);
+  manifest.files[retiredName] = { original: null, backups: [], hash: sha(content) };
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  return { file, manifestPath };
+}
+
+test('actualizar desde un manifiesto antiguo retira el archivo obsoleto sin editar', async (t) => {
+  const f = fixture(t);
+  const { file, manifestPath } = await installWithRetired(f);
+  const settingsBefore = readFileSync(f.settings);
+  const preview = await f.cli(['install', '--dry-run']);
+  assert.equal(preview.code, 0, preview.stderr);
+  assert.match(preview.stdout, /Retirar archivo obsoleto .*budget-cmd\.mjs/);
+  assert.equal(fs.existsSync(file), true);
+  const result = await f.cli(['install', '--yes']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(JSON.parse(readFileSync(manifestPath, 'utf8')).files[retiredName], undefined);
+  assert.deepEqual(readFileSync(f.settings), settingsBefore);
+  const again = await f.cli(['install', '--yes']);
+  assert.match(again.stdout, /Ya instalado/);
+});
+
+test('actualizar conserva con aviso el archivo obsoleto editado', async (t) => {
+  const f = fixture(t);
+  const { file, manifestPath } = await installWithRetired(f);
+  writeFileSync(file, 'editado por el usuario\n');
+  const result = await f.cli(['install', '--yes']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Conservar .*budget-cmd\.mjs/);
+  assert.equal(readFileSync(file, 'utf8'), 'editado por el usuario\n');
+  assert.equal(JSON.parse(readFileSync(manifestPath, 'utf8')).files[retiredName], undefined);
+  const again = await f.cli(['install', '--yes']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(readFileSync(file, 'utf8'), 'editado por el usuario\n');
+});
+
+test('una ruta desconocida sigue invalidando el manifiesto aunque haya archivos retirados', async (t) => {
+  const f = fixture(t);
+  const { manifestPath } = await installWithRetired(f);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.files['claude-codex-delegation/lib/otro-cmd.mjs'] = { original: null, backups: [], hash: sha('x') };
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const result = await f.cli(['install', '--yes']);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /manifiesto.*inválido/i);
+});
+
+test('desinstalar desde un manifiesto antiguo retira el archivo obsoleto', async (t) => {
+  const f = fixture(t);
+  const { file } = await installWithRetired(f);
+  const result = await f.cli(['--uninstall', '--yes']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(fs.existsSync(file), false);
+  assert.deepEqual(JSON.parse(readFileSync(f.settings, 'utf8').replace(/^﻿/, '')), JSON.parse(originalSettings.slice(1)));
+  assert.equal(readFileSync(f.claudeMd, 'utf8'), originalClaude);
+  assert.equal(fs.existsSync(f.installed), false);
+});
