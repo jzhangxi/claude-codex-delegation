@@ -80,12 +80,23 @@ Todo traspaso lleva: objetivo (uno solo); repositorio y referencia Git (base y r
 
 ## Cómo delegar (protocolo)
 
-1. Lanza Codex directo con Bash, sin subagente reenviador (`codex:codex-rescue` devuelve solo el ID y "termina": avisos falsos y contexto extra): `node "<ruta>/codex-companion.mjs" task --background --fresh [--write] [--effort low|medium|high] --prompt-file <archivo>`. El prompt va en un archivo dentro del repo de trabajo (p. ej. `.superpowers/…/tarea-N-prompt.md`). `--write` solo si debe editar. Usa `--fresh`: los hilos reanudados pueden quedar de solo lectura. Nunca `--model astra` ni `--effort xhigh|max|ultra` sin permiso (el hook pregunta).
+1. Lanza Codex directo con Bash, sin subagente reenviador (`codex:codex-rescue` devuelve solo el ID y "termina": avisos falsos y contexto extra): `node "<ruta>/codex-companion.mjs" task --background --fresh [--write] [--effort low|medium|high] --prompt-file <archivo>`. Lánzalo con Bash `run_in_background` para que se vea en el panel de tareas. El prompt va en un archivo dentro del repo de trabajo (p. ej. `.superpowers/…/tarea-N-prompt.md`). `--write` solo si debe editar. Usa `--fresh`: los hilos reanudados pueden quedar de solo lectura. Nunca `--model astra` ni `--effort xhigh|max|ultra` sin permiso (el hook pregunta).
 2. El prompt pide el informe dentro del directorio de la tarea (en modo escritura el sandbox de Codex solo escribe en su cwd; una ruta fuera falla con BLOCKED solo por la entrega) y además un resumen corto como respuesta final. Codex no puede crear `.git/index.lock`: los commits los haces tú.
-3. Espera con UN vigilante en segundo plano (Bash `run_in_background`) que repita `node …/codex-companion.mjs status <job-id>` cada 10 s hasta que el estado deje de ser running/queued; ese es el único aviso real. No sondees a mano ni des por terminado un aviso intermedio.
+3. Espera con UN vigilante en segundo plano (Bash `run_in_background`) que imprima una línea cada vez que cambie el progreso de Codex (última línea de `Progress:` en `status <job-id>`), cada 10 s, y termine con el estado final cuando deje de ser running/queued; esas líneas son el único aviso real. No sondees a mano ni des por terminado un aviso intermedio:
+   ```bash
+   CC="<ruta>/codex-companion.mjs"; J=<job-id>; P=
+   while :; do
+     O=$(node "$CC" status "$J"); E=$(sed -n 's/^- [^|]*| \([a-z]*\) .*/\1/p' <<<"$O")
+     N=$(sed -n '/^  Progress:/,$p' <<<"$O" | tail -n1)
+     [ "$N" != "$P" ] && { echo "$N"; P=$N; }
+     case $E in running|queued) sleep 10;; *) echo "estado final: $E"; break;; esac
+   done
+   ```
 4. Lee el resultado con `node …/codex-companion.mjs result <job-id>` redirigido a un archivo y léelo en trozos (la salida larga se condensa). Verifica siempre con `node --test` y el diff antes de dar nada por hecho.
 5. Para cancelar usa PowerShell (`node …/codex-companion.mjs cancel <job-id>`): desde Git Bash falla el `taskkill` por la traducción de rutas `/PID`.
-6. Un solo escritor por repositorio a la vez. El informe y los archivos del protocolo nunca van fuera del cwd de la tarea.
+6. Visibilidad: todo lo delegado va en segundo plano y visible en el panel de tareas (Bash `run_in_background`; Agent con `run_in_background` y descripción clara). Los subagentes de Claude (sonnet) se lanzan siempre en segundo plano con descripción de 3-5 palabras que diga la tarea.
+7. Secuencial por defecto: un solo escritor por repositorio a la vez. El informe y los archivos del protocolo nunca van fuera del cwd de la tarea.
+8. Paralelo solo para tareas independientes que toquen archivos distintos, con worktree propio por escritor (`git worktree add ../<nombre> -b <rama>`; Claude subagent: `isolation: worktree`; Codex: `--cwd <ruta del worktree>`), máximo 2 a la vez e informe dentro del worktree. Claude fusiona las ramas, verifica con `node --test` tras fusionar y limpia con `git worktree remove`. El paralelo gasta cuota más rápido: respeta el mínimo del 15 % de Codex.
 
 ## Confirmaciones del hook
 
