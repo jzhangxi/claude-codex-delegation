@@ -14,6 +14,7 @@ const TITULOS = [
   'Configuraciones restringidas',
   'Revisión cruzada y rondas',
   'Plantilla de traspaso',
+  'Cómo delegar (protocolo)',
   'Confirmaciones del hook',
   'Protocolo de traspaso por archivos',
 ];
@@ -113,6 +114,14 @@ test('política v3.2: delega sin presupuesto, guía una vez por sesión y revisi
   assert.match(texto, /70 % usado o más en 5 h.*80 % o más en la semana/i);
   assert.match(texto, /Codex con menos del 15 % restante.*No delegues/);
   for (const v of ['get_usage', 'agent-quota.mjs']) assert.ok(texto.includes(v), v);
+});
+
+test('el protocolo de delegación fija lanzamiento directo, vigilante, cancelación y cwd', () => {
+  const sec = texto.split('## Cómo delegar (protocolo)')[1].split(/\n## /)[0];
+  for (const v of ['--background --fresh', '--prompt-file', 'sin subagente', 'run_in_background', 'status <job-id>',
+    'result <job-id>', 'PowerShell', 'cancel <job-id>', 'index.lock', 'cwd', 'Un solo escritor', '--effort xhigh|max|ultra']) {
+    assert.ok(sec.includes(v), `falta ${v}`);
+  }
 });
 
 test('la guía lista qué delegar y qué no delegar', () => {
