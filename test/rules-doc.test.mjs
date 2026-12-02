@@ -47,9 +47,9 @@ test('el documento contiene cada sección obligatoria', () => {
   }
 });
 
-test('no supera 120 líneas', () => {
+test('no supera 125 líneas', () => {
   const n = texto.replace(/\r?\n$/, '').split(/\r?\n/).length;
-  assert.ok(n <= 120, `tiene ${n} líneas`);
+  assert.ok(n <= 125, `tiene ${n} líneas`);
 });
 
 test('contiene los valores restringidos exactos', () => {
@@ -119,7 +119,9 @@ test('política v3.2: delega sin presupuesto, guía una vez por sesión y revisi
 test('el protocolo de delegación fija lanzamiento directo, vigilante, cancelación y cwd', () => {
   const sec = texto.split('## Cómo delegar (protocolo)')[1].split(/\n## /)[0];
   for (const v of ['--background --fresh', '--prompt-file', 'sin subagente', 'run_in_background', 'status <job-id>',
-    'result <job-id>', 'PowerShell', 'cancel <job-id>', 'index.lock', 'cwd', 'Un solo escritor', '--effort xhigh|max|ultra']) {
+    'result <job-id>', 'PowerShell', 'cancel <job-id>', 'index.lock', 'cwd', 'un solo escritor', '--effort xhigh|max|ultra',
+    'Progress:', 'estado final', 'panel de tareas', '3-5 palabras', 'Secuencial por defecto', 'git worktree add',
+    'isolation: worktree', '--cwd <ruta del worktree>', 'máximo 2', 'git worktree remove', '15 %']) {
     assert.ok(sec.includes(v), `falta ${v}`);
   }
 });
