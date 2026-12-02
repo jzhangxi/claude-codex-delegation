@@ -78,6 +78,15 @@ Rondas: tope 3 por repositorio (una revisión, una corrección y una comprobaci�
 
 Todo traspaso lleva: objetivo (uno solo); repositorio y referencia Git (base y rama); restricciones; evidencia (errores, trazas); pruebas a ejecutar; definición de terminado; modo (solo lectura o escritura). En el mismo hilo envía solo lo que cambió.
 
+## Cómo delegar (protocolo)
+
+1. Lanza Codex directo con Bash, sin subagente reenviador (`codex:codex-rescue` devuelve solo el ID y "termina": avisos falsos y contexto extra): `node "<ruta>/codex-companion.mjs" task --background --fresh [--write] [--effort low|medium|high] --prompt-file <archivo>`. El prompt va en un archivo dentro del repo de trabajo (p. ej. `.superpowers/…/tarea-N-prompt.md`). `--write` solo si debe editar. Usa `--fresh`: los hilos reanudados pueden quedar de solo lectura. Nunca `--model astra` ni `--effort xhigh|max|ultra` sin permiso (el hook pregunta).
+2. El prompt pide el informe dentro del directorio de la tarea (en modo escritura el sandbox de Codex solo escribe en su cwd; una ruta fuera falla con BLOCKED solo por la entrega) y además un resumen corto como respuesta final. Codex no puede crear `.git/index.lock`: los commits los haces tú.
+3. Espera con UN vigilante en segundo plano (Bash `run_in_background`) que repita `node …/codex-companion.mjs status <job-id>` cada 10 s hasta que el estado deje de ser running/queued; ese es el único aviso real. No sondees a mano ni des por terminado un aviso intermedio.
+4. Lee el resultado con `node …/codex-companion.mjs result <job-id>` redirigido a un archivo y léelo en trozos (la salida larga se condensa). Verifica siempre con `node --test` y el diff antes de dar nada por hecho.
+5. Para cancelar usa PowerShell (`node …/codex-companion.mjs cancel <job-id>`): desde Git Bash falla el `taskkill` por la traducción de rutas `/PID`.
+6. Un solo escritor por repositorio a la vez. El informe y los archivos del protocolo nunca van fuera del cwd de la tarea.
+
 ## Confirmaciones del hook
 
 - Sin presupuesto ni tope de delegaciones por sesión: delegar lo autocontenido no pide permiso.
