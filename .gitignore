@@ -1,3 +1,12 @@
 node_modules
 spike/out
 .superpowers
+
+# Herramientas locales (las genera el setup por proyecto de agent-setup; reinstalables)
+.agents
+.claude
+.serena
+AGENTS.md
+CLAUDE.md
+skills-lock.json
+.gitnexus
