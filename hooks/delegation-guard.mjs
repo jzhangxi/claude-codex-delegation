@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate, protectsState } from '../lib/guard-rules.mjs';
 import { parseAllCodexCommands, isRestricted, readCodexDefaults } from '../lib/command-parse.mjs';
-import { budgetActive, emptyState, loadState, saveState } from '../lib/state.mjs';
+import { emptyState, loadState, saveState } from '../lib/state.mjs';
 import { canonicalHome, inspectHomeFile, pathIdentity } from '../lib/home-path.mjs';
 import { readCodexQuota } from '../lib/quota-codex.mjs';
 
@@ -79,9 +79,8 @@ export function handle(inputJson, deps = {}) {
 
     if (protectsState(command, toolName, ti.file_path)) {
       decision = 'ask';
-      reasons.add('Claude intenta tocar el presupuesto o el estado de delegación '
-        + '(delegation-state.json). Solo la persona usuaria puede conceder o cambiar el presupuesto; '
-        + 'confirma solo si lo has pedido tú.');
+      reasons.add('Claude intenta tocar el estado de delegación (delegation-state.json: rondas y tareas '
+        + 'en segundo plano). Confirma solo si lo has pedido tú.');
     }
     if (toolName === 'Bash') commands = parseAllCodexCommands(command);
     if (!commands.length) {
@@ -102,12 +101,11 @@ export function handle(inputJson, deps = {}) {
       statePath = { home, target };
       state = loadState(target);
     } catch { /* tratar el estado inaccesible como ausente */ }
-    const sessionId = input.session_id;
     const runInBackground = ti.run_in_background === true;
     let nextState = state;
     for (const parsed of commands) {
       const result = evaluate({
-        parsed, codexQuota, state: nextState, sessionId, repoKey: effectiveRepoKey(input.cwd, parsed),
+        parsed, codexQuota, state: nextState, repoKey: effectiveRepoKey(input.cwd, parsed),
         toolUseId: input.tool_use_id, nowSec, defaults, runInBackground,
       });
       nextState = result.nextState;
@@ -130,10 +128,7 @@ export function handle(inputJson, deps = {}) {
     }
     if (saveFailed) {
       const note = 'No se pudo guardar el estado de delegación; los contadores no se actualizaron.';
-      if (budgetActive(state, sessionId, nowSec) && commands.some((parsed) => parsed.long)) {
-        decision = 'ask';
-        reasons.add('No se pudo guardar el consumo del presupuesto. Pide confirmación a la persona usuaria.');
-      } else if (decision === 'ask') {
+      if (decision === 'ask') {
         reasons.add(note);
       } else {
         warnings.add(note);

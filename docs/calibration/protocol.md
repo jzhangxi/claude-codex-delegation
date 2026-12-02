@@ -51,5 +51,5 @@ En calibración, `variante` indica el nivel medido o `calibracion`; `traspaso_mi
 ## Qué se hace con los resultados
 
 - Sustituir "coste no medido" en las peticiones de permiso por el coste medido (cuota y tokens por tarea y nivel).
-- Ajustar los umbrales de la sección 8.3 y los valores de ejemplo del presupuesto de 8.5. La especificación los declara iniciales y no medidos (30 %, 15 %, 10 puntos, 5 delegaciones, 4 horas).
+- Ajustar los umbrales de la sección 8.3 (30 %, 15 %, 70 %, 80 %). La especificación los declara iniciales y no medidos. El presupuesto de 8.5 se retiró en la v3.2.
 - Si un nivel restringido no se midió, sigue constando "coste no medido".

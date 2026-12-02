@@ -14,7 +14,7 @@ const TITULOS = [
   'Configuraciones restringidas',
   'Revisión cruzada y rondas',
   'Plantilla de traspaso',
-  'Presupuesto y confirmaciones',
+  'Confirmaciones del hook',
   'Protocolo de traspaso por archivos',
 ];
 
@@ -46,9 +46,9 @@ test('el documento contiene cada sección obligatoria', () => {
   }
 });
 
-test('no supera 200 líneas', () => {
+test('no supera 120 líneas', () => {
   const n = texto.replace(/\r?\n$/, '').split(/\r?\n/).length;
-  assert.ok(n <= 200, `tiene ${n} líneas`);
+  assert.ok(n <= 120, `tiene ${n} líneas`);
 });
 
 test('contiene los valores restringidos exactos', () => {
@@ -58,7 +58,7 @@ test('contiene los valores restringidos exactos', () => {
 });
 
 test('contiene los umbrales de cuota', () => {
-  for (const v of ['30 %', '15 %', '50 %']) {
+  for (const v of ['70 %', '80 %', '15 %', '50 %']) {
     assert.ok(texto.includes(v), `falta ${v}`);
   }
 });
@@ -99,5 +99,25 @@ test('la línea de gpt-6.2-astra lista xhigh, max y ultra', () => {
   assert.ok(lineas.length > 0);
   for (const l of lineas) {
     for (const v of ['xhigh', 'max', 'ultra']) assert.ok(l.includes(v), `falta ${v} en: ${l}`);
+  }
+});
+
+test('política v3.2: delega sin presupuesto, guía una vez por sesión y revisión barata', () => {
+  assert.doesNotMatch(texto, /budget|concede presupuesto|sin presupuesto, cada/i);
+  assert.match(texto, /no hace falta pedir permiso para delegar/i);
+  assert.match(texto, /una vez por sesión/i);
+  assert.match(texto, /nota corta/i);
+  assert.match(texto, /git diff --stat/);
+  assert.match(texto, /10 líneas/);
+  assert.match(texto, /tope 3/i);
+  assert.match(texto, /70 % usado o más en 5 h.*80 % o más en la semana/i);
+  assert.match(texto, /Codex con menos del 15 % restante.*No delegues/);
+  for (const v of ['get_usage', 'agent-quota.mjs']) assert.ok(texto.includes(v), v);
+});
+
+test('la guía lista qué delegar y qué no delegar', () => {
+  for (const v of ['Implementar con una especificación clara', 'pruebas', 'solo lectura de un diff', 'Investigación acotada', 'Auditorías',
+    'necesita la conversación', 'decisiones de diseño', 'diminutas', '~/.claude']) {
+    assert.ok(texto.toLowerCase().includes(v.toLowerCase()), v);
   }
 });

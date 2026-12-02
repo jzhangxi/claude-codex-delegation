@@ -145,19 +145,6 @@ test('instalar rechaza .claude enlazado', async (t) => {
   assert.deepEqual(snapshot(outside.home), {});
 });
 
-test('budget rechaza .claude enlazado', async (t) => {
-  const f = fixture(t);
-  const outside = fixture(t);
-  symlinkSync(outside.home, f.claude, 'junction');
-  const sessions = join(f.home, '.codex', 'sessions');
-  mkdirSync(sessions, { recursive: true });
-  copyFileSync(join(packageRoot, 'test', 'fixtures', 'rollout-ok.jsonl'), join(sessions, 'rollout-ok.jsonl'));
-  const result = await f.cli([...budgetArgs, '--session', 's']);
-  assert.equal(result.code, 1, result.stderr);
-  assert.match(result.stderr, /enlace/i);
-  assert.deepEqual(snapshot(outside.home), {});
-});
-
 test('rechaza un ancestro enlazado de los archivos instalados', async (t) => {
   const f = fixture(t);
   const outside = fixture(t);
@@ -395,15 +382,13 @@ test('un manifiesto con un módulo ajeno impide toda desinstalación', async (t)
   assert.deepEqual(snapshot(f.home), before);
 });
 
-test('rechaza un home UNC antes de resolverlo, también en budget', async () => {
-  for (const args of [['--yes'], [...budgetArgs, '--session', 's']]) {
-    let stderr = '';
-    const code = await run([...args, '--home', String.raw`\\ccd-host\ccd-share`], {
-      stderr: { write: (chunk) => { stderr += chunk; } },
-    });
-    assert.equal(code, 1);
-    assert.match(stderr, /home.*UNC/i);
-  }
+test('rechaza un home UNC antes de resolverlo', async () => {
+  let stderr = '';
+  const code = await run(['--yes', '--home', String.raw`\\ccd-host\ccd-share`], {
+    stderr: { write: (chunk) => { stderr += chunk; } },
+  });
+  assert.equal(code, 1);
+  assert.match(stderr, /home.*UNC/i);
 });
 
 test('dos grafías del home y del guard registran un solo hook en Windows', { skip: process.platform !== 'win32' }, async (t) => {
@@ -488,76 +473,7 @@ test('CA-19: avisa del esfuerzo xhigh y conserva config.toml', async (t) => {
   assert.equal(readFileSync(config, 'utf8'), original);
 });
 
-const budgetArgs = ['budget', '--codex-pct', '2.5', '--delegations', '3'];
-
-test('budget guarda los límites, el uso semanal inicial y la caducidad', async (t) => {
-  const f = fixture(t);
-  const sessions = join(f.home, '.codex', 'sessions');
-  mkdirSync(sessions, { recursive: true });
-  copyFileSync(join(packageRoot, 'test', 'fixtures', 'rollout-ok.jsonl'), join(sessions, 'rollout-ok.jsonl'));
-  const result = await f.cli([...budgetArgs, '--background', '2', '--session', 'sesion-1']);
-  assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(JSON.parse(readFileSync(f.state, 'utf8')).budget, {
-    sessionId: 'sesion-1', grantedAt: nowSec, expiresAt: nowSec + 14400,
-    codexPctLimit: 2.5, startCodexUsedPct: 23, delegationsLimit: 3, delegationsUsed: 0,
-    backgroundLimit: 2,
-  });
-  assert.match(result.stdout, /4 horas.*sesión/i);
-});
-
-test('budget rechaza sesión ausente, decimales en contadores y cuota desconocida', async (t) => {
-  const f = fixture(t);
-  for (const [args, error] of [
-    [budgetArgs, /--session/],
-    [[...budgetArgs, '--session'], /--session/],
-    [[...budgetArgs.slice(0, -1), '1.5', '--session', 's'], /--delegations.*entero/],
-    [[...budgetArgs, '--background', '1.5', '--session', 's'], /--background.*entero/],
-  ]) {
-    const result = await f.cli(args);
-    assert.equal(result.code, 2);
-    assert.match(result.stderr, error);
-  }
-  const unavailable = await f.cli([...budgetArgs, '--session', 's']);
-  assert.equal(unavailable.code, 1);
-  assert.match(unavailable.stderr, /cuota semanal de Codex/i);
-  assert.deepEqual(snapshot(f.home), {});
-
-  const sessions = join(f.home, '.codex', 'sessions');
-  mkdirSync(sessions, { recursive: true });
-  copyFileSync(join(packageRoot, 'test', 'fixtures', 'rollout-ok.jsonl'), join(sessions, 'rollout-ok.jsonl'));
-  const expired = await f.cli([...budgetArgs, '--session', 's'], '', nowSec + 14 * 86400);
-  assert.equal(expired.code, 1);
-  assert.match(expired.stderr, /cuota semanal de Codex/i);
-  assert.throws(() => statSync(f.state), { code: 'ENOENT' });
-});
-
-for (const [option, value, error] of [
-  ['--delegations', '9007199254740992', /entero positivo seguro/],
-  ['--background', '9007199254740992', /entero positivo seguro/],
-  ['--codex-pct', '100.1', /mayor que 0.*100/],
-  ['--session', '', /Falta --session/],
-  ['--session', ' s', /espacios.*principio.*final/],
-  ['--session', 's\t', /espacios.*principio.*final/],
-]) {
-  test(`budget rechaza ${option} con valor ${JSON.stringify(value)}`, async (t) => {
-    const f = fixture(t);
-    const args = { '--codex-pct': '10', '--delegations': '3', '--session': 's', [option]: value };
-    const result = await f.cli(['budget', ...Object.entries(args).flat()]);
-    assert.equal(result.code, 2, result.stderr);
-    assert.match(result.stderr, error);
-    assert.deepEqual(snapshot(f.home), {});
-  });
-}
-
-test('budget --help explica cómo pedir el id a Claude y da un ejemplo para PowerShell', async (t) => {
-  const result = await fixture(t).cli(['budget', '--help']);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /pide a Claude.*puede leerlo.*sesión/i);
-  assert.match(result.stdout, /PowerShell/i);
-  assert.match(result.stdout, /^\s*\$sessionId = Read-Host '[^']+'; node \.\/bin\/install\.mjs budget --codex-pct 10 --delegations 5 --background 1 --session "\$sessionId"$/m);
-});
-
-test('el comando registrado usa el presupuesto del home con espacios sin CCD_HOME', async (t) => {
+test('el comando registrado usa el estado del home con espacios sin CCD_HOME', async (t) => {
   const f = fixture(t);
   const processHome = fixture(t).home;
   const env = { ...process.env, HOME: processHome, USERPROFILE: processHome };
@@ -585,15 +501,21 @@ test('el comando registrado usa el presupuesto del home con espacios sin CCD_HOM
   const sessions = join(f.home, '.codex', 'sessions');
   mkdirSync(sessions, { recursive: true });
   copyFileSync(join(packageRoot, 'test', 'fixtures', 'rollout-ok.jsonl'), join(sessions, 'rollout-ok.jsonl'));
-  assert.equal((await f.cli([...budgetArgs, '--session', 'sesion-1'])).code, 0);
-  const state = JSON.parse(readFileSync(f.state, 'utf8'));
-  state.budget.grantedAt = Math.floor(Date.now() / 1000);
-  state.budget.expiresAt = state.budget.grantedAt + 14400;
-  writeFileSync(f.state, JSON.stringify(state));
   const hookCommand = process.platform === 'win32'
     ? 'node "' + (f.home.toUpperCase() + f.guard.slice(f.home.length)).replaceAll('\\', '/') + '"' : registered;
   const output = invoke('node "C:/fake/codex-companion.mjs" task "Revisa este cambio"', hookCommand);
   if (output) assert.equal(JSON.parse(output).hookSpecificOutput.permissionDecision, undefined);
-  assert.equal(JSON.parse(readFileSync(f.state, 'utf8')).budget.delegationsUsed, 1);
+  const rounds = JSON.parse(readFileSync(f.state, 'utf8')).rounds;
+  assert.deepEqual(Object.values(rounds), [0]);
   assert.deepEqual(snapshot(processHome), {});
+});
+
+test('el subcomando budget ya no existe y no toca nada', async (t) => {
+  const f = fixture(t);
+  const result = await f.cli(['budget', '--codex-pct', '10', '--delegations', '3', '--session', 's']);
+  assert.equal(result.code, 2);
+  assert.deepEqual(snapshot(f.home), {});
+  const help = await f.cli(['--help']);
+  assert.equal(help.code, 0);
+  assert.doesNotMatch(help.stdout, /budget|presupuesto/i);
 });

@@ -111,15 +111,53 @@ test('--help explica get_usage y segundos Unix', () => {
   assert.match(r.out, /segundos Unix/);
 });
 
-test('datos caducados se muestran como caducado', () => {
+function runAt(argv, nowSec, home) {
+  let out = '';
+  const code = run([...argv, '--home', home], { nowSec, stdout: { write: (x) => { out += x; } }, stderr: { write() {} } });
+  return { code, out };
+}
+const EVENT = Math.floor(Date.parse('2026-11-30T22:02:01.770Z') / 1000);
+
+test('datos antiguos (más de 30 min) se muestran como antiguo, con la edad', () => {
   const t = setup();
   try {
-    let out = '';
-    const code = run(['--home', t.home], {
-      nowSec: NOW + 7 * 24 * 3600 * 2, stdout: { write: (s) => { out += s; } }, stderr: { write() {} },
-    });
-    assert.equal(code, 0);
-    assert.match(out, /caducado/i);
+    const text = runAt([], EVENT + 3600, t.home);
+    assert.equal(text.code, 0);
+    assert.match(text.out, /Codex \(rollout de Codex, antigüedad 60 min, antiguo\)/);
+    const j = JSON.parse(runAt(['--json'], EVENT + 3600, t.home).out);
+    assert.equal(j.agents.codex.stale, true);
+    assert.equal(j.agents.codex.ageSeconds, 3600);
+    assert.equal(JSON.parse(runAt(['--json'], EVENT + 600, t.home).out).agents.codex.stale, false);
+  } finally { t.done(); }
+});
+
+test('ventana reiniciada: texto y JSON muestran reiniciada, uso desconocido, y la otra ventana decide', () => {
+  const t = setup();
+  try {
+    const nowSec = 1796093070; // pasa el reinicio de 5 h; la semanal sigue vigente
+    const text = runAt([], nowSec, t.home).out;
+    assert.match(text, /Ventana de 5 h: reiniciada: uso desconocido/);
+    assert.match(text, /Ventana semanal: usado 23 %/);
+    assert.match(text, /Restante efectivo: 77 %/);
+    const j = JSON.parse(runAt(['--json'], nowSec, t.home).out);
+    assert.equal(j.agents.codex.fiveHour.unknown, true);
+    assert.equal(j.agents.codex.fiveHour.usedPct, null);
+    assert.equal(j.agents.codex.fiveHour.remainingPct, null);
+    assert.equal(j.agents.codex.sevenDay.remainingPct, 77);
+    assert.equal(j.agents.codex.effectiveRemainingPct, 77);
+    assert.equal(j.agents.codex.stale, true);
+  } finally { t.done(); }
+});
+
+test('ambas ventanas reiniciadas: sin porcentaje efectivo válido', () => {
+  const t = setup();
+  try {
+    const text = runAt([], NOW + 7 * 24 * 3600 * 2, t.home).out;
+    assert.match(text, /reiniciada: uso desconocido/);
+    assert.match(text, /Restante efectivo: sin dato válido/);
+    assert.match(text, /antiguo/);
+    const j = JSON.parse(runAt(['--json'], NOW + 7 * 24 * 3600 * 2, t.home).out);
+    assert.equal(j.agents.codex.effectiveRemainingPct, null);
   } finally { t.done(); }
 });
 

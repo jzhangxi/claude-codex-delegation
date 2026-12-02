@@ -34,13 +34,7 @@ const bash = (command, extra = {}) => ({
 });
 const hso = (r) => JSON.parse(r.stdout).hookSpecificOutput;
 const now = () => Math.floor(Date.now() / 1000);
-const budgetState = (over = {}) => ({
-  budget: {
-    sessionId: 's1', grantedAt: now() - 10, expiresAt: now() + 3600, codexPctLimit: 50,
-    startCodexUsedPct: 0, delegationsLimit: 5, delegationsUsed: 0, backgroundLimit: 1, ...over,
-  },
-  activeTasks: [], rounds: {},
-});
+const baseState = () => ({ activeTasks: [], rounds: {} });
 const readState = (home) => JSON.parse(fs.readFileSync(statePath(home), 'utf8'));
 const reliableDeps = (homeDir) => ({
   homeDir, nowSec: now(),
@@ -61,27 +55,33 @@ test('JSON inválido: allow sin salida', () => {
   assert.equal(r.stdout, '');
 });
 
-test('task real sin presupuesto: ask (CA-07)', () => {
+test('task real sin presupuesto: permitida; sin cuota solo avisa, no pregunta (CA-07 v3.2)', () => {
   const r = run(mkHome(), bash(taskCmd()));
   assert.equal(r.status, 0);
   const o = hso(r);
   assert.equal(o.hookEventName, 'PreToolUse');
-  assert.equal(o.permissionDecision, 'ask');
-  assert.match(o.permissionDecisionReason, /presupuesto/i);
+  assert.equal(o.permissionDecision, undefined);
+  assert.match(o.additionalContext, /cuota.*(ausente|antiguo).*fiable/i);
+  assert.equal(r.stdout.includes('"allow"'), false);
 });
-
 test('--effort ultra: ask restringida (CA-08)', () => {
   const o = hso(run(mkHome(), bash(taskCmd('--effort ultra'))));
   assert.equal(o.permissionDecision, 'ask');
   assert.match(o.permissionDecisionReason, /restringida/i);
 });
 
-test('prompt que menciona --effort ultra entre comillas: no restringida', () => {
+test('prompt que menciona --effort ultra entre comillas: no restringida, se permite', () => {
   const cmd = `node "${COMPANION}" task "usa --effort ultra por favor"`;
   const o = hso(run(mkHome(), bash(cmd)));
+  assert.equal(o.permissionDecision, undefined);
+  assert.doesNotMatch(JSON.stringify(o), /restringida/i);
+});
+
+test('--model astra: ask restringida aunque la cuota sea fresca y alta', () => {
+  const home = mkHome();
+  const o = hso(handle(JSON.stringify(bash(taskCmd('--model gpt-6.2-astra'))), reliableDeps(home)));
   assert.equal(o.permissionDecision, 'ask');
-  assert.doesNotMatch(o.permissionDecisionReason, /restringida/i);
-  assert.match(o.permissionDecisionReason, /presupuesto/i);
+  assert.match(o.permissionDecisionReason, /Configuración restringida detectada.*astra/s);
 });
 
 test('estado corrupto y cuota ilegible: normal allow con aviso, restringida ask (CA-15)', () => {
@@ -105,9 +105,16 @@ test('Write sobre delegation-state.json: ask', () => {
   });
   const o = hso(r);
   assert.equal(o.permissionDecision, 'ask');
-  assert.match(o.permissionDecisionReason, /presupuesto/i);
+  assert.match(o.permissionDecisionReason, /estado de delegación/i);
+  assert.doesNotMatch(o.permissionDecisionReason, /presupuesto/i);
 });
 
+test('comando que lee o escribe delegation-state.json: ask; el subcomando budget ya no se vigila', () => {
+  const home = mkHome();
+  const o = hso(run(home, bash('cat ~/.claude/delegation-state.json')));
+  assert.equal(o.permissionDecision, 'ask');
+  assert.equal(run(home, bash('node install.mjs budget --codex-pct 10')).stdout, '');
+});
 test('Write sobre otro archivo: salida vacía', () => {
   const home = mkHome();
   const r = run(home, { session_id: 's1', cwd: home, tool_name: 'Write', tool_input: { file_path: path.join(home, 'a.txt') } });
@@ -115,40 +122,42 @@ test('Write sobre otro archivo: salida vacía', () => {
 });
 
 test('llamada de subagente (agent_id) se evalúa igual', () => {
-  const o = hso(run(mkHome(), bash(taskCmd(), { agent_id: 'a1', agent_type: 'general-purpose' })));
+  const o = hso(run(mkHome(), bash(taskCmd('--effort ultra'), { agent_id: 'a1', agent_type: 'general-purpose' })));
   assert.equal(o.permissionDecision, 'ask');
+  const plain = hso(run(mkHome(), bash(taskCmd(), { agent_id: 'a1', agent_type: 'general-purpose' })));
+  assert.equal(plain.permissionDecision, undefined);
 });
-
-test('presupuesto vigente: delegación larga allow vacía y delegationsUsed++', () => {
+test('delegación larga con cuota fresca suficiente: salida vacía y sin presupuesto; ignora un budget legacy', () => {
   const home = mkHome();
-  writeState(home, budgetState());
-  const r = run(home, bash(taskCmd()));
-  assert.equal(r.status, 0);
-  assert.equal(r.stdout.includes('permissionDecision'), false);
-  const saved = JSON.parse(fs.readFileSync(statePath(home), 'utf8'));
-  assert.equal(saved.budget.delegationsUsed, 1);
+  writeState(home, { ...baseState(), budget: { sessionId: 'otra', delegationsLimit: 1, delegationsUsed: 1 } });
+  const deps = reliableDeps(home);
+  for (let i = 0; i < 3; i++) {
+    const r = handle(JSON.stringify(bash(taskCmd(), { cwd: home })), deps);
+    assert.equal(r.stdout, '', `delegación ${i}`);
+  }
+  const saved = readState(home);
+  assert.equal('budget' in saved, false);
+  assert.deepEqual(Object.values(saved.rounds), [0]);
 });
-
 test('un .claude enlazado no permite al hook leer ni escribir estado ajeno', () => {
   const home = mkHome();
   const outside = mkHome();
   try {
-    writeState(outside, budgetState());
+    writeState(outside, baseState());
     const before = fs.readFileSync(statePath(outside));
     fs.symlinkSync(path.dirname(statePath(outside)), path.dirname(statePath(home)), 'junction');
-    const result = hso(run(home, bash(taskCmd())));
-    assert.equal(result.permissionDecision, 'ask');
-    assert.match(result.permissionDecisionReason, /presupuesto/i);
+    const result = hso(handle(JSON.stringify(bash(taskCmd(), { cwd: home })), reliableDeps(home)));
+    assert.equal(result.permissionDecision, undefined);
+    assert.match(result.additionalContext, /no se pudo guardar el estado/i);
     assert.deepEqual(fs.readFileSync(statePath(outside)), before);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
   }
 });
-
 test('rondas en el tope: deny', () => {
   const home = mkHome();
-  const st = budgetState();
+  const st = baseState();
   st.rounds[findRepoKey(os.tmpdir())] = 3;
   writeState(home, st);
   const o = hso(run(home, bash(`node "${COMPANION}" review`)));
@@ -162,7 +171,7 @@ test('I1: las reanudaciones reales consumen una ronda y respetan el tope', () =>
   for (const command of [taskCmd('--resume-last'), 'codex exec resume --last']) {
     const home = mkHome();
     const repo = findRepoKey(home);
-    const st = budgetState();
+    const st = baseState();
     st.rounds[repo] = 2;
     writeState(home, st);
     const input = JSON.stringify(bash(command, { cwd: home }));
@@ -170,23 +179,22 @@ test('I1: las reanudaciones reales consumen una ronda y respetan el tope', () =>
     assert.equal(handle(input, deps).stdout, '');
     assert.equal(readState(home).rounds[repo], 3, command);
     assert.equal(hso(handle(input, deps)).permissionDecision, 'deny');
-    assert.equal(readState(home).budget.delegationsUsed, 1);
+    assert.equal(readState(home).rounds[repo], 3);
   }
 });
 
-test('I3: status y result seguidos de un lanzamiento no ocultan la confirmación', () => {
+test('I3: status y result seguidos de un lanzamiento restringido no ocultan la confirmación', () => {
   for (const [sub, operator] of [['status', '&&'], ['result', ';']]) {
-    const r = run(mkHome(), bash(`${companionCmd(sub)} ${operator} ${taskCmd()}`));
+    const r = run(mkHome(), bash(`${companionCmd(sub)} ${operator} ${taskCmd('--effort max')}`));
     assert.ok(r.stdout, sub);
     const o = hso(r);
     assert.equal(o.permissionDecision, 'ask');
-    assert.match(o.permissionDecisionReason, /sin presupuesto vigente/i);
+    assert.match(o.permissionDecisionReason, /restringida/i);
   }
 });
-
 test('I3: status protegido seguido de una reanudación al tope devuelve deny', () => {
   const home = mkHome();
-  const st = budgetState();
+  const st = baseState();
   st.rounds[findRepoKey(home)] = 3;
   writeState(home, st);
   const command = `${companionCmd('status')} < delegation-state.json && ${taskCmd('--resume-last')}`;
@@ -198,43 +206,39 @@ test('I3: status protegido seguido de una reanudación al tope devuelve deny', (
   assert.deepEqual(readState(home), st);
 });
 
-test('I3: status y dos lanzamientos permitidos consumen dos unidades sin salida', () => {
+test('I3: status y dos lanzamientos permitidos no dan salida', () => {
   const home = mkHome();
-  writeState(home, budgetState());
+  writeState(home, baseState());
   const command = `${companionCmd('status')} && ${taskCmd()} && ${taskCmd()}`;
   const result = handle(JSON.stringify(bash(command, { cwd: home })), reliableDeps(home));
   assert.equal(result.stdout, '');
-  assert.equal(readState(home).budget.delegationsUsed, 2);
+  assert.equal(readState(home).rounds[findRepoKey(home)], 0);
 });
-
-test('I3: dos lanzamientos sin presupuesto muestran el motivo una sola vez', () => {
+test('I3: dos lanzamientos restringidos muestran el motivo una sola vez', () => {
   const home = mkHome();
   const input = (command) => JSON.stringify(bash(command, { cwd: home }));
   const deps = reliableDeps(home);
-  const single = hso(handle(input(taskCmd()), deps));
-  const pair = hso(handle(input(`${taskCmd()} && ${taskCmd()}`), deps));
+  const single = hso(handle(input(taskCmd('--effort ultra')), deps));
+  const pair = hso(handle(input(`${taskCmd('--effort ultra')} && ${taskCmd('--effort ultra')}`), deps));
   assert.equal(pair.permissionDecision, 'ask');
-  assert.match(single.permissionDecisionReason, /sin presupuesto vigente/i);
+  assert.match(single.permissionDecisionReason, /Configuración restringida/i);
   assert.equal(pair.permissionDecisionReason, single.permissionDecisionReason);
 });
-
-test('I3: una cadena acumula consumo en orden y combina motivos y avisos', () => {
+test('I3: una cadena combina motivos y avisos sin duplicar el aviso de cuota', () => {
   const home = mkHome();
-  writeState(home, budgetState({ delegationsLimit: 1 }));
+  writeState(home, baseState());
   const command = `${taskCmd()}; ${taskCmd()} | ${taskCmd('--effort="ultra"')}`;
   const o = hso(handle(JSON.stringify(bash(command, { cwd: home })), {
     ...reliableDeps(home), readCodexQuota: () => null,
   }));
   assert.equal(o.permissionDecision, 'ask');
-  assert.match(o.permissionDecisionReason, /delegaciones usadas 1 de 1.*Configuración restringida.*ultra/s);
+  assert.match(o.permissionDecisionReason, /Configuración restringida.*ultra/s);
   assert.equal((o.additionalContext.match(/Dato de cuota de Codex/g) ?? []).length, 1);
-  assert.match(o.additionalContext, /No se puede medir la cuota semanal/);
-  assert.equal(readState(home).budget.delegationsUsed, 3);
+  assert.doesNotMatch(o.additionalContext, /presupuesto/i);
 });
-
 test('I3: deny prevalece sobre ask y una cadena bloqueada conserva el estado inicial', () => {
   const home = mkHome();
-  const st = budgetState();
+  const st = baseState();
   st.rounds[findRepoKey(home)] = 2;
   writeState(home, st);
   const review = companionCmd('review');
@@ -263,7 +267,7 @@ test('I2: Bash con run_in_background true registra una tarea y aplica el límite
   const call = (command, background) => handle(JSON.stringify(bash(command, {
     cwd: home, tool_input: { command, run_in_background: background },
   })), deps);
-  writeState(home, budgetState());
+  writeState(home, baseState());
   assert.equal(call(companionCmd('review'), 'true').stdout, '');
   assert.deepEqual(readState(home).activeTasks, []);
   assert.equal(call(companionCmd('review'), true).stdout, '');
@@ -272,7 +276,7 @@ test('I2: Bash con run_in_background true registra una tarea y aplica el límite
   ]);
   const o = hso(call(taskCmd(), true));
   assert.equal(o.permissionDecision, 'ask');
-  assert.match(o.permissionDecisionReason, /tareas en segundo plano activas >= 1/);
+  assert.match(o.permissionDecisionReason, /otra tarea de Codex en segundo plano activa/);
 });
 
 test('I2: --cwd sobre el cd inicial sobre cwd del hook para rondas y activas', () => {
@@ -284,7 +288,7 @@ test('I2: --cwd sobre el cd inicial sobre cwd del hook para rondas y activas', (
   const target = findRepoKey(path.join(home, 'repo destino'));
   const hookRepo = findRepoKey(home);
   const deps = reliableDeps(home);
-  writeState(home, budgetState());
+  writeState(home, baseState());
   const command = `cd "repo base" && ${companionCmd('review --background')}; `
     + companionCmd('review --background --cwd "../repo destino"');
   assert.equal(handle(JSON.stringify(bash(command, { cwd: home })), deps).stdout, '');
@@ -296,26 +300,24 @@ test('I2: --cwd sobre el cd inicial sobre cwd del hook para rondas y activas', (
   assert.equal(readState(home).rounds[hookRepo], 1);
 });
 
-test('I6a: fallo del guardado pide confirmación si se iba a cargar consumo al presupuesto', (t) => {
+test('I6a: fallo del guardado avisa en delegaciones permitidas y conserva el ask en restringidas', (t) => {
   const home = mkHome();
-  const st = budgetState();
+  const st = baseState();
   writeState(home, st);
   t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); });
   const deps = reliableDeps(home);
   const call = (command, extra = {}) => hso(handle(JSON.stringify(bash(command, extra)), deps));
   const long = call(taskCmd());
-  assert.equal(long.permissionDecision, 'ask');
-  assert.match(long.permissionDecisionReason, /no se pudo guardar el consumo del presupuesto/i);
+  assert.equal(long.permissionDecision, undefined);
+  assert.match(long.additionalContext, /no se pudo guardar el estado/i);
   const short = call(companionCmd('review'));
   assert.equal(short.permissionDecision, undefined);
   assert.match(short.additionalContext, /no se pudo guardar el estado/i);
-  const otherSession = call(taskCmd(), { session_id: 'otra' });
-  assert.equal(otherSession.permissionDecision, 'ask');
-  assert.match(otherSession.permissionDecisionReason, /sin presupuesto vigente/i);
-  assert.doesNotMatch(otherSession.permissionDecisionReason, /guardar el consumo del presupuesto/i);
+  const restricted = call(taskCmd('--effort ultra'));
+  assert.equal(restricted.permissionDecision, 'ask');
+  assert.match(restricted.permissionDecisionReason, /Configuración restringida.*no se pudo guardar el estado/si);
   assert.deepEqual(readState(home), st);
 });
-
 test('handle: excepción con config restringida => ask (regla 8)', () => {
   const home = mkHome();
   const deps = { homeDir: home, nowSec: now(), readCodexDefaults: () => { throw new Error('boom'); } };
@@ -336,10 +338,80 @@ test('handle: excepción con llamada normal => allow con aviso', () => {
 
 test('handle: allow con cuota fiable => salida vacía, nunca allow explícito', () => {
   const home = mkHome();
-  writeState(home, budgetState());
+  writeState(home, baseState());
   const quota = { available: true, stale: false, sevenDay: { usedPct: 1 }, effectiveRemainingPct: 80 };
   const { stdout } = handle(JSON.stringify(bash(taskCmd())), { homeDir: home, nowSec: now(), readCodexQuota: () => quota });
   assert.equal(stdout, '');
+});
+
+// Rollout con un evento de cuota a partir del cual se prueban las reglas de frescura y reinicio.
+const EVENT_ISO = '2026-11-30T22:02:01.770Z';
+const EVENT_SEC = Math.floor(Date.parse(EVENT_ISO) / 1000);
+function homeWithRollout({ primaryUsed = 5, secondaryUsed = 23, primaryReset = EVENT_SEC + 3 * 3600, secondaryReset = EVENT_SEC + 5 * 86400 } = {}) {
+  const home = mkHome();
+  const dir = path.join(home, '.codex', 'sessions', '2026', '11', '30');
+  fs.mkdirSync(dir, { recursive: true });
+  const line = JSON.stringify({
+    timestamp: EVENT_ISO, type: 'event_msg',
+    payload: {
+      type: 'token_count',
+      rate_limits: {
+        primary: { used_percent: primaryUsed, window_minutes: 300, resets_at: primaryReset },
+        secondary: { used_percent: secondaryUsed, window_minutes: 10080, resets_at: secondaryReset },
+      },
+    },
+  });
+  fs.writeFileSync(path.join(dir, 'rollout-a.jsonl'), line + '\n');
+  return home;
+}
+const realQuotaCall = (home, nowSec, command = taskCmd()) => handle(
+  JSON.stringify(bash(command, { cwd: home })), { homeDir: home, nowSec },
+);
+
+test('cuota real fresca y >= 15 %: delegación larga sin salida', () => {
+  const home = homeWithRollout({ primaryUsed: 5, secondaryUsed: 84 });
+  assert.equal(realQuotaCall(home, EVENT_SEC + 60).stdout, '');
+});
+
+test('cuota real fresca y < 15 %: ask por cuota muy baja', () => {
+  const home = homeWithRollout({ primaryUsed: 5, secondaryUsed: 86 });
+  const o = hso(realQuotaCall(home, EVENT_SEC + 60));
+  assert.equal(o.permissionDecision, 'ask');
+  assert.match(o.permissionDecisionReason, /Cuota efectiva de Codex baja \(14 %/);
+});
+
+test('cuota real antigua (> 30 min): permite con aviso aunque el porcentaje sea bajo', () => {
+  const home = homeWithRollout({ primaryUsed: 5, secondaryUsed: 97 });
+  const o = hso(realQuotaCall(home, EVENT_SEC + 1801));
+  assert.equal(o.permissionDecision, undefined);
+  assert.match(o.additionalContext, /cuota.*antiguo.*fiable/i);
+});
+
+test('una ventana reiniciada no anula a la otra: la ventana válida baja pide permiso', () => {
+  const home = homeWithRollout({ primaryUsed: 99, secondaryUsed: 97, primaryReset: EVENT_SEC + 10 });
+  const o = hso(realQuotaCall(home, EVENT_SEC + 60));
+  assert.equal(o.permissionDecision, 'ask');
+  assert.match(o.permissionDecisionReason, /Cuota efectiva de Codex baja/);
+});
+
+test('ambas ventanas reiniciadas: uso desconocido, se permite con aviso', () => {
+  const home = homeWithRollout({ primaryUsed: 99, secondaryUsed: 97, primaryReset: EVENT_SEC + 10, secondaryReset: EVENT_SEC + 10 });
+  const o = hso(realQuotaCall(home, EVENT_SEC + 60));
+  assert.equal(o.permissionDecision, undefined);
+  assert.match(o.additionalContext, /antiguo.*fiable/i);
+});
+
+test('cuota ausente (sin sesiones de Codex): permite con aviso', () => {
+  const o = hso(realQuotaCall(mkHome(), now()));
+  assert.equal(o.permissionDecision, undefined);
+  assert.match(o.additionalContext, /ausente.*fiable/i);
+});
+
+test('restringida sigue en ask con cuota real fresca y alta', () => {
+  const home = homeWithRollout({ primaryUsed: 1, secondaryUsed: 1 });
+  const o = hso(realQuotaCall(home, EVENT_SEC + 60, taskCmd('--effort xhigh')));
+  assert.equal(o.permissionDecision, 'ask');
+  assert.match(o.permissionDecisionReason, /Configuración restringida/);
 });
 
 function homeWithClaudeAsFile() {
@@ -356,25 +428,17 @@ test('directorio de estado imposible (.claude es archivo): restringida conserva 
   assert.doesNotMatch(o.permissionDecisionReason, /freno de delegación falló/i);
 });
 
-test('directorio de estado imposible: delegación larga sin presupuesto sigue en ask', () => {
-  const o = hso(run(homeWithClaudeAsFile(), bash(taskCmd())));
-  assert.equal(o.permissionDecision, 'ask');
-  assert.match(o.permissionDecisionReason, /presupuesto/i);
-  assert.match(o.permissionDecisionReason, /no se pudo guardar/i);
+test('directorio de estado imposible: delegación larga se permite con aviso de guardado', () => {
+  const o = hso(handle(JSON.stringify(bash(taskCmd())), reliableDeps(homeWithClaudeAsFile())));
+  assert.equal(o.permissionDecision, undefined);
+  assert.match(o.additionalContext, /no se pudo guardar/i);
 });
-
-test('readCodexQuota que lanza: se aplican las reglas y hay aviso', () => {
+test('readCodexQuota que lanza: se permite con aviso de cuota', () => {
   const deps = { homeDir: mkHome(), nowSec: now(), readCodexQuota: () => { throw new Error('boom'); } };
-  const ask = JSON.parse(handle(JSON.stringify(bash(taskCmd())), deps).stdout).hookSpecificOutput;
-  assert.equal(ask.permissionDecision, 'ask');
-  assert.match(ask.permissionDecisionReason, /presupuesto/i);
-  const home = mkHome();
-  writeState(home, budgetState());
-  const ok = JSON.parse(handle(JSON.stringify(bash(taskCmd())), { ...deps, homeDir: home }).stdout).hookSpecificOutput;
+  const ok = JSON.parse(handle(JSON.stringify(bash(taskCmd())), deps).stdout).hookSpecificOutput;
   assert.equal(ok.permissionDecision, undefined);
   assert.match(ok.additionalContext, /cuota/i);
 });
-
 test('findRepoKey: tres grafías del mismo directorio dan una clave', { skip: process.platform !== 'win32' }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccd-repo-'));
   const back = path.resolve(dir);
