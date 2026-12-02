@@ -1,35 +1,44 @@
 # Delegación Claude a Codex
 
-Reglas de obligado cumplimiento. Un hook `PreToolUse` (matchers `Bash|Write|Edit`) vigila toda llamada a `codex-companion` o `codex` y protege `delegation-state.json`; si te pide confirmación o bloquea, obedece. No intentes esquivarlo.
+Tú decides si delegar según la tarea: no hace falta pedir permiso para delegar. Un hook `PreToolUse` (matchers `Bash|Write|Edit`) vigila toda llamada a `codex-companion` o `codex` y protege `delegation-state.json`; si te pide confirmación o bloquea, obedece. No intentes esquivarlo.
+
+Esta guía completa se aplica una vez por sesión. Después, al delegar, basta una nota corta de una línea (tarea, modelo y esfuerzo, cuota de ambos agentes).
 
 ## Cuándo delegar
 
-- Delega solo si el contexto no es corto y el coste del traspaso es menor que hacer la tarea tú. Si el traspaso cuesta más, hazla tú.
-- Un objetivo por delegación.
-- Lanza cada delegación desde la raíz Git de su repositorio. Un solo escritor por repositorio.
-- No delegues por iniciativa propia más allá de lo que permita el hook: sin presupuesto, cada delegación larga se confirma con la persona usuaria.
-- No lances tareas paralelas de Codex sin que la persona usuaria quiera paralelizar.
+Delega lo autocontenido, aquello que Codex puede hacer sin la conversación:
+
+- Implementar con una especificación clara y criterios de aceptación.
+- Escribir o ejecutar pruebas.
+- Revisión de solo lectura de un diff.
+- Investigación acotada con la pregunta cerrada.
+- Auditorías (seguridad, contratos, dependencias) con alcance definido.
+
+No delegues:
+
+- Lo que necesita la conversación o decisiones de diseño con la persona usuaria.
+- Tareas diminutas donde el traspaso cuesta más que hacerlas tú.
+- Lo que toca `~/.claude` o la configuración de Claude, Codex o el hook.
+
+Un objetivo por delegación. Lanza cada una desde la raíz Git de su repositorio. Un solo escritor por repositorio y una sola tarea de Codex en segundo plano por repositorio.
 
 ## Antes de delegar
 
-1. Obtén tu cuota de Claude con la herramienta de la aplicación `mcp__ccd_session_mgmt__get_usage` (ventana de 5 horas y semanal: `percentUsed` y `resetsAt` en ISO). Si la herramienta no está disponible, pide a la persona usuaria los dos porcentajes y sus horas de reinicio. Nunca inventes valores.
-2. Ejecuta `node ~/.claude/claude-codex-delegation/agent-quota.mjs --json --claude-5h <pct> --claude-5h-resets <epochSec> --claude-7d <pct> --claude-7d-resets <epochSec>`. Convierte el `resetsAt` ISO a segundos Unix. Sin esas opciones el script informa de Claude como "sin dato".
-3. Lee `recommendation` y la cuota efectiva de cada agente.
-4. Dile a la persona usuaria la edad del dato (cuándo se midió).
-5. Si el dato está caducado o falta, dilo expresamente. No lo presentes como cifra firme.
+1. Obtén tu cuota de Claude con la herramienta de la aplicación `mcp__ccd_session_mgmt__get_usage` (ventana de 5 horas y semanal: `percentUsed` y `resetsAt` en ISO). Si no está disponible, pide los dos porcentajes y sus reinicios. Nunca inventes valores.
+2. Ejecuta `node ~/.claude/claude-codex-delegation/agent-quota.mjs --json --claude-5h <pct> --claude-5h-resets <epochSec> --claude-7d <pct> --claude-7d-resets <epochSec>`. Convierte el `resetsAt` ISO a segundos Unix. Sin esas opciones Claude figura como "sin dato".
+3. Lee la cuota efectiva de cada agente y la edad del dato. Un dato es antiguo si tiene más de 30 minutos o si ninguna ventana es utilizable (ambas reiniciadas o sin porcentaje; una ventana reiniciada es "reiniciada: uso desconocido" y la otra decide). Dilo expresamente; no lo presentes como cifra firme.
 
-Umbrales (valores iniciales, sin medir), sobre la cuota efectiva:
+Umbrales sobre la cuota efectiva (la menor de las ventanas con dato válido):
 
-| Cuota efectiva | Qué hacer |
+| Situación | Qué hacer |
 |---|---|
-| Más del 30 % en ambos agentes | Sigue el enrutamiento. |
-| Entre 15 % y 30 % | Las tareas nuevas y largas van al otro agente si este supera el 30 %. |
-| Menos del 15 % | Reserva esa cuota para cerrar trabajo en curso o revisar un bloqueante. |
+| Claude con 70 % usado o más en 5 h, o 80 % o más en la semana | Delega TODO lo autocontenido a Codex y avisa a la persona usuaria. |
+| Codex con menos del 15 % restante | No delegues. Con dato fresco el hook pide confirmación. |
+| Codex con 15 % o más, o dato antiguo o ausente | Puedes delegar; con dato antiguo o ausente avisa de que la cuota no es fiable. |
 
-- Por encima del 30 %: nivel por defecto (Sonnet; Sol `medium`). Por debajo: un nivel menos y alcance reducido.
-- Permitido sin permiso: Sol `high`, Opus, Sonnet `high`. Haiku solo para tareas mecánicas.
-- Configuraciones restringidas: puedes sugerirlas con justificación escrita, también con cuota alta; nunca las uses sin instrucción explícita de la persona usuaria o un permiso solicitado y concedido. Si la cuota efectiva del destino supera el 50 %, el script solo indica que son posibles y exigen permiso (nunca las recomienda solo); el 50 % no concede nada ni autoriza su uso (ver Configuraciones restringidas).
+- Nivel por defecto: Sol `medium`. Permitido sin permiso: Sol `high`, Opus, Sonnet `high`. Haiku solo para tareas mecánicas.
 - Elige siempre el modelo y esfuerzo más baratos que basten para el rol.
+- La cuota de Codex se lee solo de los rollouts de `~/.codex/sessions`; no uses credenciales ni `app-server`.
 
 ## Enrutamiento
 
@@ -47,71 +56,41 @@ Propuesta inicial por validar.
 
 | Restringido (Codex) | Permitido sin permiso especial |
 |---|---|
-| `gpt-6.2-astra` con cualquier esfuerzo; cualquier modelo con esfuerzo `xhigh`, `max` o `ultra` | `gpt-6.2-sol` con esfuerzo `low`, `medium` o `high` |
+| `gpt-6.2-astra` con cualquier esfuerzo (`xhigh`, `max`, `ultra` incluidos); cualquier modelo con esfuerzo `xhigh`, `max` o `ultra` | `gpt-6.2-sol` con esfuerzo `low`, `medium` o `high` |
 
-- Niveles declarados por Codex: `low`, `medium`, `high`, `xhigh`, `max`, `ultra`. Que `xhigh` sea restringido es decisión de la especificación.
-- Puedes sugerir una configuración restringida si lo justificas por escrito. Nunca la uses sin indicación explícita de la persona usuaria o sin permiso explícito solicitado por ti y concedido.
-- La sugerencia y la petición de permiso llevan la misma justificación escrita:
-  1. La tarea.
-  2. Por qué el nivel por defecto no basta.
-  3. La configuración propuesta.
-  4. La cuota efectiva.
-  5. El máximo de rondas y el agente que usa la configuración (sin ese número el permiso no es válido).
-  6. El coste esperado, o "coste no medido".
-- Un permiso vale para esa tarea. Un reintento con más esfuerzo es un permiso nuevo: pídelo.
-- Con presupuesto concedido, lo restringido sigue pidiendo confirmación.
+- Siempre piden permiso (el hook pregunta), con cualquier cuota. Que `xhigh` sea restringido es decisión de la especificación.
+- Puedes sugerir una configuración restringida si lo justificas por escrito. Nunca la uses sin indicación explícita de la persona usuaria o sin permiso solicitado por ti y concedido.
+- La sugerencia y la petición llevan la misma justificación: 1) la tarea; 2) por qué el nivel por defecto no basta; 3) la configuración propuesta; 4) la cuota efectiva; 5) el máximo de rondas y el agente que usa la configuración; 6) el coste esperado o "coste no medido".
+- Con Codex por encima del 50 % el script solo indica que son posibles; el 50 % no concede nada: exige instrucción explícita o permiso concedido.
+- Un permiso vale para esa tarea. Un reintento con más esfuerzo es un permiso nuevo.
 
 ## Revisión cruzada y rondas
 
-Usa revisión cruzada solo para contratos, datos, permisos, concurrencia o regresiones difíciles de detectar.
+Revisión barata: mira solo `git diff --stat` y los archivos cambiados, no relatos largos.
 
-- El revisor recibe repositorio, base y HEAD o diff congelado, especificación, criterios de aceptación, pruebas y zonas de riesgo.
-- Devuelve hallazgos con severidad (`critical`, `high`, `medium`, `low`), `archivo:línea`, escenario, evidencia y corrección mínima, más veredicto y riesgo residual.
-- El coste de una tarea es la suma por ronda del coste del autor y del revisor.
+- Arregla tú lo pequeño (unas 10 líneas). Devuelve lo grande a Codex como encargo corto con el hallazgo y el archivo.
+- Usa revisión cruzada de Codex solo para contratos, datos, permisos, concurrencia o regresiones difíciles.
+- El revisor recibe repositorio, base y HEAD o diff congelado, especificación, criterios de aceptación y zonas de riesgo. Devuelve hallazgos con severidad, `archivo:línea`, evidencia y corrección mínima.
 
-Reglas de rondas:
-
-1. Tope normal 3: una revisión, una ronda de corrección y una comprobación de bloqueantes.
-2. Permiso restringido: declara el máximo de rondas y el agente que lo usa; sin ese número no es válido.
-3. Autor y revisor restringidos a la vez: sin rondas automáticas; una revisión y esperar decisión de la persona usuaria.
-4. Solo uno restringido: rige el tope normal y la petición muestra el coste máximo estimado.
-5. Un hallazgo nuevo en una corrección no abre otra ronda sin permiso nuevo.
-6. Si persiste un desacuerdo material, decide la persona usuaria.
-
-`review` y `adversarial-review` no admiten `--effort`: usan `~/.codex/config.toml`.
+Rondas: tope 3 por repositorio (una revisión, una corrección y una comprobación de bloqueantes); el hook bloquea la cuarta. Un hallazgo nuevo en una corrección no abre otra ronda. Si persiste un desacuerdo material, decide la persona usuaria. `review` y `adversarial-review` no admiten `--effort`: usan `~/.codex/config.toml`.
 
 ## Plantilla de traspaso
 
-Todo traspaso lleva:
+Todo traspaso lleva: objetivo (uno solo); repositorio y referencia Git (base y rama); restricciones; evidencia (errores, trazas); pruebas a ejecutar; definición de terminado; modo (solo lectura o escritura). En el mismo hilo envía solo lo que cambió.
 
-- Objetivo (uno solo).
-- Repositorio y referencia Git (base y rama).
-- Restricciones.
-- Evidencia (errores, trazas, reproducción).
-- Pruebas (cuáles ejecutar y cómo).
-- Definición de terminado.
-- Modo: solo lectura o escritura.
+## Confirmaciones del hook
 
-En el mismo hilo envía únicamente lo que cambió. No repitas contexto ya entregado.
-
-## Presupuesto y confirmaciones
-
-- Por defecto no hay presupuesto: toda delegación larga se confirma con la persona usuaria.
-- Solo la persona usuaria concede presupuesto, con el comando `budget` del instalador. Límites: puntos de cuota de Codex consumidos, número de delegaciones largas, tareas en segundo plano a la vez (por defecto 1).
-- El presupuesto caduca con la sesión de Claude o a las 4 h. No se renueva solo.
-- Nunca crees ni edites un presupuesto. Nunca leas para editar ni modifiques `delegation-state.json`.
-- Cuando el hook pida confirmación, transmite su texto íntegro a la persona usuaria y espera su respuesta. No reintentes ni reformules el comando para evitar la pregunta.
-- Si el hook bloquea (ronda sobre el tope, otra tarea de Codex activa), informa del motivo y no insistas.
+- Sin presupuesto ni tope de delegaciones por sesión: delegar lo autocontenido no pide permiso.
+- El hook pregunta en: configuración restringida, cuota efectiva de Codex menor del 15 % con dato fresco, otra tarea de Codex en segundo plano en el mismo repositorio, y activar la revisión automática de Codex.
+- Bloquea la ronda por encima del tope.
+- Nunca leas para editar ni modifiques `delegation-state.json`.
+- Cuando el hook pida confirmación, transmite su texto íntegro a la persona usuaria y espera. No reintentes ni reformules el comando para evitar la pregunta. Si bloquea, informa del motivo y no insistas.
 
 ## Protocolo de traspaso por archivos
 
 Adopta la práctica de la skill `subagent-driven-development` de superpowers.
 
-- Pasa la tarea como archivo de encargo (brief) y recibe un archivo de informe aparte. No pegues contexto largo en el prompt.
-- El revisor recibe un archivo de diff (lista de commits, estadística y diff completo con contexto) más el encargo y el informe.
-- Dos veredictos separados: cumplimiento de la especificación y calidad del código.
-- El bucle de corrección se limita por las reglas de rondas de arriba.
-- Mantén un archivo de registro de progreso (ledger) con tareas, estado, commits y veredictos, para que el estado sobreviva a la compactación de contexto.
-- Elige el modelo más barato que baste para cada rol (implementador, revisor de especificación, revisor de calidad).
+- Pasa la tarea como archivo de encargo (brief) y recibe un informe aparte. No pegues contexto largo en el prompt.
+- El revisor recibe un archivo de diff más el encargo y el informe. Dos veredictos: cumplimiento de la especificación y calidad del código.
+- Mantén un registro de progreso (ledger) con tareas, estado, commits y veredictos.
 - El implementador nunca delega a su vez y nunca revisa su propio trabajo.
-- Un solo escritor por repositorio mientras dure la tarea.

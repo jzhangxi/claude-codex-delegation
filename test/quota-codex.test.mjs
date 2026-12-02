@@ -83,3 +83,53 @@ test('lee solo la cola del archivo (512 KB)', () => {
     assert.equal(r.available, false, 'el evento fuera de la cola de 512 KB no debe leerse');
   } finally { t.done(); }
 });
+
+const EVENT = Math.floor(Date.parse('2026-11-30T22:02:01.770Z') / 1000);
+
+test('evento de más de 30 min -> dato antiguo; hasta 30 min -> fresco', () => {
+  const t = setup();
+  try {
+    copyFileSync(join(FIX, 'rollout-ok.jsonl'), join(t.dir, 'rollout-a.jsonl'));
+    assert.equal(readCodexQuota({ homeDir: t.home, nowSec: EVENT + 1800 }).stale, false);
+    const old = readCodexQuota({ homeDir: t.home, nowSec: EVENT + 1801 });
+    assert.equal(old.stale, true);
+    assert.equal(old.effectiveRemainingPct, 77);
+  } finally { t.done(); }
+});
+
+test('ventana de 5 h reiniciada: uso desconocido y la semanal decide', () => {
+  const t = setup();
+  try {
+    copyFileSync(join(FIX, 'rollout-ok.jsonl'), join(t.dir, 'rollout-a.jsonl'));
+    const r = readCodexQuota({ homeDir: t.home, nowSec: 1796093070 });
+    assert.equal(r.available, true);
+    assert.equal(r.fiveHour.unknown, true);
+    assert.equal(r.fiveHour.usedPct, null);
+    assert.equal(r.sevenDay.remainingPct, 77);
+    assert.equal(r.effectiveRemainingPct, 77);
+    assert.equal(r.stale, true);
+  } finally { t.done(); }
+});
+
+test('ambas ventanas reiniciadas: sin porcentaje efectivo', () => {
+  const t = setup();
+  try {
+    copyFileSync(join(FIX, 'rollout-ok.jsonl'), join(t.dir, 'rollout-a.jsonl'));
+    const r = readCodexQuota({ homeDir: t.home, nowSec: 1796592790 });
+    assert.equal(r.effectiveRemainingPct, null);
+    assert.equal(r.stale, true);
+  } finally { t.done(); }
+});
+
+test('evento sin marca de tiempo válida: dato antiguo', () => {
+  const t = setup();
+  try {
+    const line = readFileSync(join(FIX, 'rollout-ok.jsonl'), 'utf8').trim().split('\n')[2]
+      .replace(/"timestamp":"[^"]*"/, '"timestamp":"no"');
+    writeFileSync(join(t.dir, 'rollout-a.jsonl'), line + '\n');
+    const r = readCodexQuota({ homeDir: t.home, nowSec: EVENT });
+    assert.equal(r.available, true);
+    assert.equal(r.ageSeconds, null);
+    assert.equal(r.stale, true);
+  } finally { t.done(); }
+});

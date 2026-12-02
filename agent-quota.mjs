@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// CLI de cuota de agentes: solo lectura. Claude pasa los valores de get_usage por opciones.
+// CLI de cuota de agentes: solo lectura. Un dato es antiguo si el evento tiene más de 30 min o alguna
+// ventana se reinició; una ventana reiniciada es "uso desconocido" y no aporta su porcentaje viejo. Claude pasa los valores de get_usage por opciones.
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { recommend } from './lib/quota-core.mjs';
@@ -59,7 +60,7 @@ function jsonWindow(w) {
   return {
     usedPct: round(w.usedPct), remainingPct: round(w.remainingPct), windowMin: w.windowMin,
     resetsAt: w.resetsAt, resetsInMin: round(w.resetsInMin), expired: w.expired,
-    stale: w.stale, pace: round(w.pace),
+    unknown: w.unknown === true, stale: w.stale, pace: round(w.pace),
   };
 }
 
@@ -89,18 +90,20 @@ const TIERS ={ default: 'normal', reduced: 'reducido' };
 
 function windowLine(label, w) {
   if (!w) return `  ${label}: sin dato`;
-  if (w.expired) return `  ${label}: ventana reiniciada (dato caducado); uso 0 %, restante 100 %`;
+  if (w.unknown) return `  ${label}: reiniciada: uso desconocido (el porcentaje anterior ya no vale)`;
+  if (w.expired) return `  ${label}: ventana reiniciada (dato antiguo); uso 0 %, restante 100 %`;
   const pace = `${w.pace >= 0 ? '+' : ''}${round(w.pace)} pts`;
   return `  ${label}: usado ${round(w.usedPct)} %, restante ${round(w.remainingPct)} %, `
-    + `reinicio en ${Math.round(w.resetsInMin)} min, ritmo ${pace}${w.stale ? ' (caducado)' : ''}`;
+    + `reinicio en ${Math.round(w.resetsInMin)} min, ritmo ${pace}${w.stale ? ' (antiguo)' : ''}`;
 }
 
 function textAgent(name, a) {
   if (!a || !a.available) return [`${name}: sin dato`];
-  const lines = [`${name} (${SOURCES[a.source] ?? a.source}, antigüedad ${fmtAge(a.ageSeconds)}${a.stale ? ', caducado' : ''}):`];
+  const lines = [`${name} (${SOURCES[a.source] ?? a.source}, antigüedad ${fmtAge(a.ageSeconds)}${a.stale ? ', antiguo' : ''}):`];
   lines.push(windowLine('Ventana de 5 h', a.fiveHour));
   lines.push(windowLine('Ventana semanal', a.sevenDay));
-  lines.push(`  Restante efectivo: ${round(a.effectiveRemainingPct)} %`);
+  lines.push(a.effectiveRemainingPct == null ? '  Restante efectivo: sin dato válido'
+    : `  Restante efectivo: ${round(a.effectiveRemainingPct)} %`);
   return lines;
 }
 

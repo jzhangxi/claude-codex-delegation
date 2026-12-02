@@ -1,26 +1,15 @@
 #!/usr/bin/env node
 import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { grantBudget } from '../lib/budget-cmd.mjs';
 import { isRestricted, readCodexDefaults } from '../lib/command-parse.mjs';
-import { canonicalHome, inspectHomeFile, pathIdentity, realPath } from '../lib/home-path.mjs';
+import { canonicalHome, pathIdentity, realPath } from '../lib/home-path.mjs';
 import { applyInstall, planInstall } from '../lib/install-files.mjs';
-import { readCodexQuota } from '../lib/quota-codex.mjs';
 
-const help = [
-  'Uso: claude-codex-delegation [install] [--dry-run] [--uninstall] [--yes] [--home <directorio>] [--help]',
-  '     claude-codex-delegation budget --codex-pct <n> --delegations <n> [--background <n>] --session <id> [--home <directorio>]',
-].join('\n');
-
-const budgetHelp = [
-  'Pide a Claude el id para --session. Claude puede leerlo de su sesión.',
-  'Ejecuta el comando desde PowerShell, en la raíz del repositorio.',
-  '  $sessionId = Read-Host \'Id de la sesión de Claude\'; node ./bin/install.mjs budget --codex-pct 10 --delegations 5 --background 1 --session "$sessionId"',
-].join('\n');
+const help = 'Uso: claude-codex-delegation [install] [--dry-run] [--uninstall] [--yes] [--home <directorio>] [--help]';
 
 async function confirm(stdin, stdout) {
   stdout.write('¿Aplicar estos cambios? [s/N] ');
@@ -33,19 +22,6 @@ async function confirm(stdin, stdout) {
   }
 }
 
-function budgetOptions(values) {
-  const sessionId = values.session;
-  if (!sessionId?.trim()) throw new Error('Falta --session <id>.');
-  if (sessionId !== sessionId.trim()) throw new Error('--session no admite espacios en blanco al principio ni al final.');
-  const codexPct = Number(values['codex-pct']);
-  const delegations = Number(values.delegations);
-  const background = Number(values.background ?? 1);
-  if (!Number.isFinite(codexPct) || codexPct <= 0 || codexPct > 100) throw new Error('--codex-pct debe ser mayor que 0 y como máximo 100.');
-  if (!Number.isSafeInteger(delegations) || delegations <= 0) throw new Error('--delegations debe ser un entero positivo seguro.');
-  if (!Number.isSafeInteger(background) || background <= 0) throw new Error('--background debe ser un entero positivo seguro.');
-  return { sessionId, codexPct, delegations, background };
-}
-
 export async function run(argv, {
   stdin = process.stdin,
   stdout = process.stdout,
@@ -53,24 +29,18 @@ export async function run(argv, {
   nowSec = Math.floor(Date.now() / 1000),
   packageRoot = fileURLToPath(new URL('../', import.meta.url)),
 } = {}) {
-  const subcommand = ['install', 'budget'].includes(argv[0]) ? argv[0] : null;
-  const isBudget = subcommand === 'budget';
+  const subcommand = argv[0] === 'install' ? argv[0] : null;
   const string = { type: 'string' };
   const boolean = { type: 'boolean' };
   let values;
-  let budget;
   try {
     ({ values } = parseArgs({
       args: subcommand ? argv.slice(1) : argv,
       options: {
-        home: string, help: boolean,
-        ...(isBudget
-          ? { 'codex-pct': string, delegations: string, background: string, session: string }
-          : { 'dry-run': boolean, uninstall: boolean, yes: boolean }),
+        home: string, help: boolean, 'dry-run': boolean, uninstall: boolean, yes: boolean,
       },
     }));
     if (values.home === '') throw new Error('--home requiere un directorio.');
-    if (isBudget && !values.help) budget = budgetOptions(values);
   } catch (error) {
     const option = error.message.match(/--[\w-]+/)?.[0];
     if (error.code?.startsWith('ERR_PARSE_ARGS')) {
@@ -83,28 +53,10 @@ export async function run(argv, {
   }
   if (values.help) {
     stdout.write(help + '\n');
-    if (isBudget) stdout.write('\n' + budgetHelp + '\n');
     return 0;
   }
   try {
     const homeDir = canonicalHome(values.home ?? homedir());
-    if (isBudget) {
-      const statePath = join(homeDir, '.claude', 'delegation-state.json');
-      inspectHomeFile(homeDir, statePath);
-      const weekly = readCodexQuota({ homeDir, nowSec }).sevenDay;
-      const used = weekly?.usedPct;
-      if (weekly?.expired || !Number.isFinite(used) || used < 0 || used > 100) {
-        stderr.write('No se pudo leer la cuota semanal de Codex. Presupuesto sin conceder.\n');
-        return 1;
-      }
-      const limits = grantBudget({
-        ...budget, statePath,
-        nowSec, currentCodexUsedPct: used,
-      });
-      stdout.write(`Presupuesto concedido: ${limits.codexPctLimit} % de Codex, ${limits.delegationsLimit} delegaciones y ${limits.backgroundLimit} en segundo plano. Caduca en 4 horas o al terminar la sesión.\n`);
-      return 0;
-    }
-
     let plan;
     try {
       plan = planInstall(homeDir, packageRoot, values.uninstall);
