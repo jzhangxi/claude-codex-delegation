@@ -208,9 +208,26 @@ test('FIX3: valores restringidos pegajosos con flags repetidos', () => {
   assert.equal(p('--model gpt-6.2-astra "p" -m gpt-6.2-sol').model, 'gpt-6.2-astra');
   assert.equal(p('--model GPT-6.2-ASTRA --model=foo "p"').model, 'GPT-6.2-ASTRA');
   assert.equal(p('--model gpt-6.2-astra --model').model, 'gpt-6.2-astra');
-  assert.equal(p('--model a --model b "p"').model, 'b');
+  assert.equal(p('--model gpt-6-sol --model gpt-6-luna "p"').model, 'gpt-6-luna');
   assert.equal(parseCodexCommand('codex exec -c model=gpt-6.2-astra --model gpt-6.2-sol "p"').model, 'gpt-6.2-astra');
   assert.equal(parseCodexCommand('codex exec --model gpt-6.2-sol -c model=gpt-6.2-astra "p"').model, 'gpt-6.2-astra');
   assert.equal(parseCodexCommand('codex exec -c model_reasoning_effort=ultra --effort low "p"').effort, 'ultra');
   assert.equal(parseCodexCommand('codex exec --effort ultra -c model_reasoning_effort=low "p"').effort, 'ultra');
+});
+
+test('modelo nuevo: solo las familias sol, terra, luna y spark pasan sin permiso', () => {
+  const d = { model: 'gpt-6.2-sol', effort: 'medium' };
+  for (const m of ['gpt-6.3-sol', 'gpt-7-terra', 'gpt-6-luna', 'gpt-5.3-codex-spark']) {
+    assert.equal(isRestricted(m, null, d), false, m);
+  }
+  for (const m of ['gpt-6.3-astra', 'gpt-reserve', 'gpt-7', 'gpt-7-nova', 'gpt-7-sol-max']) {
+    assert.equal(isRestricted(m, null, d), true, m);
+  }
+  assert.equal(isRestricted(null, null, { model: 'gpt-7-nova', effort: null }), true);
+  assert.equal(isRestricted(null, null, { model: null, effort: null }), false);
+});
+
+test('un --model posterior no oculta un modelo restringido desconocido', () => {
+  const r = parseCodexCommand(`node "${C}" task --model gpt-7-nova "p" -m gpt-6.2-sol`);
+  assert.equal(r.model, 'gpt-7-nova');
 });

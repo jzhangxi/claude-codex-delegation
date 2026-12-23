@@ -587,3 +587,25 @@ test('desinstalar desde un manifiesto antiguo retira el archivo obsoleto', async
   assert.equal(readFileSync(f.claudeMd, 'utf8'), originalClaude);
   assert.equal(fs.existsSync(f.installed), false);
 });
+
+test('--status informa de la versión instalada y de lo pendiente sin escribir nada', async (t) => {
+  const f = fixture(t);
+  f.seed();
+  const { version } = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
+  const absent = await f.cli(['--status']);
+  assert.equal(absent.code, 0, absent.stderr);
+  assert.match(absent.stdout, /Instalada: no instalado/);
+  assert.ok(absent.stdout.includes(`Este paquete: ${version}`), absent.stdout);
+
+  assert.equal((await f.cli(['--yes'])).code, 0);
+  const before = snapshot(f.home);
+  const current = await f.cli(['--status']);
+  assert.ok(current.stdout.includes(`Instalada: ${version}`), current.stdout);
+  assert.match(current.stdout, /Todo al día/);
+  assert.deepEqual(snapshot(f.home), before);
+
+  writeFileSync(f.claudeMd, 'sin referencia\n');
+  const drift = await f.cli(['--status']);
+  assert.match(drift.stdout, /Pendiente:[\s\S]*CLAUDE\.md/);
+  assert.equal((await f.cli(['--status', '--uninstall'])).code, 2);
+});

@@ -23,6 +23,7 @@ Historial de cambios:
 | 3.0 | Formalización: requisitos numerados, interfaces, criterios de aceptación, riesgos, fases y trazabilidad. |
 | 3.1 | Enmienda tras M0 y tras las decisiones de la persona usuaria: cuota de Claude por get_usage (sin statusline ni snapshot), Claude puede sugerir configuraciones restringidas con justificación, instalación en ~/.claude/claude-codex-delegation/. |
 | 3.2 | Cambio de política decidido por la persona usuaria: Claude decide si delegar y la delegación no restringida ya no pide permiso. Se retira el presupuesto (RF-11 a RF-13, CA-12 a CA-14, comando `budget`) y el tope de delegaciones por sesión. Se mantienen la confirmación para configuraciones restringidas, el tope de 3 rondas, una tarea en segundo plano por repositorio y la protección de `delegation-state.json`. La cuota de Codex sigue leyéndose solo de los rollouts, con reglas nuevas de dato antiguo y de ventana reiniciada (una ventana reiniciada no anula a la otra; el dato solo es antiguo con evento de más de 30 min o sin ventana utilizable); el hook pide confirmación solo con dato fresco y cuota efectiva menor del 15 %. |
+| 3.3 | Las configuraciones restringidas pasan de lista de denegados (Astra) a lista de permitidos por familia: sin permiso solo `sol`, `terra`, `luna` y `spark`. Los esfuerzos restringidos no cambian. |
 
 ### 1.1 Cambio de política (v3.2)
 

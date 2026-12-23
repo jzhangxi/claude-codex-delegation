@@ -268,10 +268,11 @@ test('protectsState', () => {
 });
 
 test('alias cortos que Codex rechaza con cuenta ChatGPT -> deny con el id completo', () => {
-  for (const [model, full] of [['astra', 'gpt-6.2-astra'], ['Sol', 'gpt-6.2-sol']]) {
+  for (const model of ['astra', 'Sol', 'terra', 'luna']) {
     const r = ev({ parsed: parsed({ model }) });
     assert.equal(r.decision, 'deny', model);
-    assert.ok(r.reason.includes(full), r.reason);
+    assert.ok(r.reason.includes('id completo'), r.reason);
+    assert.ok(!/gpt-d/.test(r.reason), 'sin versión fija');
   }
   assert.equal(ev({ parsed: parsed({ model: 'gpt-6.2-sol' }) }).decision, 'allow');
   assert.equal(ev({ parsed: parsed({ model: 'spark' }) }).decision, 'allow');

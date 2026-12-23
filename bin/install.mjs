@@ -1,15 +1,36 @@
 #!/usr/bin/env node
-import { lstatSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isRestricted, readCodexDefaults } from '../lib/command-parse.mjs';
 import { canonicalHome, pathIdentity, realPath } from '../lib/home-path.mjs';
 import { applyInstall, planInstall } from '../lib/install-files.mjs';
+import { installDir, manifestName } from '../lib/install-manifest.mjs';
 
-const help = 'Uso: claude-codex-delegation [install] [--dry-run] [--uninstall] [--yes] [--home <directorio>] [--help]';
+const help = 'Uso: claude-codex-delegation [install] [--dry-run] [--status] [--uninstall] [--yes] [--home <directorio>] [--help]';
+
+function versionIn(dir) {
+  try { return JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version; } catch { return null; }
+}
+
+// Solo lectura: reutiliza el plan de instalación para saber qué difiere de este paquete.
+function status(homeDir, packageRoot, stdout) {
+  const claude = join(homeDir, '.claude');
+  const installed = existsSync(join(claude, manifestName));
+  const current = installed
+    ? versionIn(join(claude, installDir)) ?? 'desconocida (anterior a 2.2.0)' : 'no instalado';
+  const lines = [`Instalada: ${current}`, `Este paquete: ${versionIn(packageRoot)}`];
+  if (installed) {
+    const plan = planInstall(homeDir, packageRoot, false);
+    lines.push(...plan.notices);
+    if (!plan.changes.length) lines.push('Todo al día.');
+    else lines.push('Pendiente:', ...plan.changes.map((change) => change.message));
+  }
+  stdout.write(lines.join('\n') + '\n');
+}
 
 async function confirm(stdin, stdout) {
   stdout.write('¿Aplicar estos cambios? [s/N] ');
@@ -37,10 +58,11 @@ export async function run(argv, {
     ({ values } = parseArgs({
       args: subcommand ? argv.slice(1) : argv,
       options: {
-        home: string, help: boolean, 'dry-run': boolean, uninstall: boolean, yes: boolean,
+        home: string, help: boolean, 'dry-run': boolean, status: boolean, uninstall: boolean, yes: boolean,
       },
     }));
     if (values.home === '') throw new Error('--home requiere un directorio.');
+    if (values.status && values.uninstall) throw new Error('--status no se combina con --uninstall.');
   } catch (error) {
     const option = error.message.match(/--[\w-]+/)?.[0];
     if (error.code?.startsWith('ERR_PARSE_ARGS')) {
@@ -57,6 +79,10 @@ export async function run(argv, {
   }
   try {
     const homeDir = canonicalHome(values.home ?? homedir());
+    if (values.status) {
+      status(homeDir, packageRoot, stdout);
+      return 0;
+    }
     let plan;
     try {
       plan = planInstall(homeDir, packageRoot, values.uninstall);

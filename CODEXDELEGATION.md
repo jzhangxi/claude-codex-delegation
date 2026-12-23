@@ -56,7 +56,7 @@ Propuesta inicial por validar.
 
 | Restringido (Codex) | Permitido sin permiso especial |
 |---|---|
-| `gpt-6.2-astra` con cualquier esfuerzo (`xhigh`, `max`, `ultra` incluidos); cualquier modelo con esfuerzo `xhigh`, `max` o `ultra` | `gpt-6.2-sol` con esfuerzo `low`, `medium` o `high` |
+| Cualquier modelo que no sea de las familias `sol`, `terra`, `luna` o `spark` (p. ej. `gpt-6.2-astra` o uno nuevo desconocido); cualquier modelo con esfuerzo `xhigh`, `max` o `ultra` | Familias `sol` (p. ej. `gpt-6.2-sol`), `terra`, `luna` y `spark` con esfuerzo `low`, `medium` o `high` |
 
 - Siempre piden permiso (el hook pregunta), con cualquier cuota. Que `xhigh` sea restringido es decisión de la especificación.
 - Puedes sugerir una configuración restringida si lo justificas por escrito. Nunca la uses sin indicación explícita de la persona usuaria o sin permiso solicitado por ti y concedido.
@@ -80,7 +80,7 @@ Todo traspaso lleva: objetivo (uno solo); repositorio y referencia Git (base y r
 
 ## Cómo delegar (protocolo)
 
-1. Lanza Codex directo con Bash, sin subagente reenviador (`codex:codex-rescue` devuelve solo el ID y "termina": avisos falsos y contexto extra): `node "<ruta>/codex-companion.mjs" task --background --fresh [--write] [--effort low|medium|high] --prompt-file <archivo>`. Lánzalo con Bash `run_in_background` para que se vea en el panel de tareas. El prompt va en un archivo dentro del repo de trabajo (p. ej. `.superpowers/…/tarea-N-prompt.md`). `--write` solo si debe editar. Usa `--fresh`: los hilos reanudados pueden quedar de solo lectura. Con `--model`, usa siempre el id completo (`gpt-6.2-sol`, `gpt-6.2-astra`); los alias `sol` y `astra` fallan con cuenta ChatGPT y el hook los bloquea. Nunca Astra ni `--effort xhigh|max|ultra` sin permiso (el hook pregunta).
+1. Lanza Codex directo con Bash, sin subagente reenviador (`codex:codex-rescue` devuelve solo el ID y "termina": avisos falsos y contexto extra): `node "<ruta>/codex-companion.mjs" task --background --fresh [--write] [--effort low|medium|high] --prompt-file <archivo>`. Lánzalo con Bash `run_in_background` para que se vea en el panel de tareas. El prompt va en un archivo dentro del repo de trabajo (p. ej. `.superpowers/…/tarea-N-prompt.md`). `--write` solo si debe editar. Usa `--fresh`: los hilos reanudados pueden quedar de solo lectura. Con `--model`, usa siempre el id completo (`gpt-6.2-sol`, `gpt-6.2-astra`); los alias `sol`, `astra`, `terra` y `luna` fallan con cuenta ChatGPT y el hook los bloquea. Nunca Astra ni `--effort xhigh|max|ultra` sin permiso (el hook pregunta).
 2. El prompt pide crear el informe antes de empezar y anotar en él cada avance (así se recupera un job muerto). Pide ese informe dentro del directorio de la tarea (en modo escritura el sandbox de Codex solo escribe en su cwd; una ruta fuera falla con BLOCKED solo por la entrega) y además un resumen corto como respuesta final. Codex no puede crear `.git/index.lock`: los commits los haces tú.
 3. Espera con UN vigilante (Bash `run_in_background`): `node ~/.claude/claude-codex-delegation/watch-job.mjs <job-id>`. Imprime cada línea nueva del log y termina con `estado final: …` o con `STALLED` (el worker ya no existe, o el log lleva más de 5 min parado; el `status` del companion seguiría diciendo `running`). No sondees a mano ni des por terminado un aviso intermedio.
    Con `STALLED` no esperes: mira `git status`, el diff y el informe parcial, cancela el job (paso 5) y termina tú o relanza. Si el proceso sigue vivo y ejecuta algo largo, vuelve a lanzar el vigilante.
@@ -94,7 +94,7 @@ Todo traspaso lleva: objetivo (uno solo); repositorio y referencia Git (base y r
 
 - Sin presupuesto ni tope de delegaciones por sesión: delegar lo autocontenido no pide permiso.
 - El hook pregunta en: configuración restringida, cuota efectiva de Codex menor del 15 % con dato fresco, otra tarea de Codex en segundo plano en el mismo repositorio, y activar la revisión automática de Codex.
-- Bloquea la ronda por encima del tope y los alias `sol` y `astra`.
+- Bloquea la ronda por encima del tope y los alias `sol`, `astra`, `terra` y `luna`.
 - Nunca leas para editar ni modifiques `delegation-state.json`.
 - Cuando el hook pida confirmación, transmite su texto íntegro a la persona usuaria y espera. No reintentes ni reformules el comando para evitar la pregunta. Si bloquea, informa del motivo y no insistas.
 
