@@ -266,3 +266,13 @@ test('protectsState', () => {
   ];
   for (const [c, t, f, want] of cases) assert.equal(protectsState(c, t, f), want, `${t} ${c} ${f}`);
 });
+
+test('alias cortos que Codex rechaza con cuenta ChatGPT -> deny con el id completo', () => {
+  for (const [model, full] of [['astra', 'gpt-6.2-astra'], ['Sol', 'gpt-6.2-sol']]) {
+    const r = ev({ parsed: parsed({ model }) });
+    assert.equal(r.decision, 'deny', model);
+    assert.ok(r.reason.includes(full), r.reason);
+  }
+  assert.equal(ev({ parsed: parsed({ model: 'gpt-6.2-sol' }) }).decision, 'allow');
+  assert.equal(ev({ parsed: parsed({ model: 'spark' }) }).decision, 'allow');
+});
